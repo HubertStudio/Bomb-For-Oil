@@ -1,0 +1,9 @@
+[package]
+name = "adaeon/tycoon"
+version = "0.1.0"
+registry = "https://github.com/UpliftGames/wally-index"
+realm = "shared"
+
+[dependencies]
+# Core 
+Galaxy = "artisticvampyre/galaxy@1.0.0"

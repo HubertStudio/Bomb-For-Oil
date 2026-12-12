@@ -1,0 +1,10 @@
+{
+    "name": "aether-type-generator",
+    "version": "1.0.0",
+    "scripts": {
+        "types": "node scripts/genTypes.js",
+        "types:watch": "node scripts/genTypes.js --watch",
+        "dev": "node scripts/genTypes.js --watch & rojo serve",
+        "build": "node scripts/genTypes.js && rojo build"
+    }
+}

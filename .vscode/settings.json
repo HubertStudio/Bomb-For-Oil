@@ -1,0 +1,9 @@
+{
+    "luau-lsp": {
+        "types": {
+            "definitionFiles": [
+                "types/globalTypes.d.luau"
+            ]
+        }
+    }
+}

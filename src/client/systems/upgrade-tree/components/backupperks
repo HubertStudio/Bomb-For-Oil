@@ -1,0 +1,637 @@
+--!strict
+local PerkTypes = require(script.Parent.PerkTypes)
+
+local Direction = {
+	down = Vector2.new(0, 2),
+	up = Vector2.new(0, -2),
+	downLeft = Vector2.new(-1, 1),
+	downRight = Vector2.new(1, 1),
+	upLeft = Vector2.new(-1, -1),
+	upRight = Vector2.new(1, -1),
+}
+
+local Perks: PerkTypes.PerkTable = {
+	root = {
+		icon = "rbxassetid://",
+		text = "Root",
+	},
+
+
+	Close = {
+		backgroundIcon = "rbxassetid://132193925471429",
+		parentPerkId = "root",
+		direction = Direction.down,
+		icon = "rbxassetid://",
+		text = "Close",
+		inheritVisibility = true,
+	},
+	
+	
+	BarrelSize1 = {
+		parentPerkId = "root",
+		direction = Direction.upLeft,
+		icon = "rbxassetid://",
+		text = "BarrelSize1",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = true,
+	},
+	
+	BarrelSize2 = {
+		parentPerkId = "BarrelSize1",
+		direction = Direction.upLeft,
+		icon = "rbxassetid://",
+		text = "BarrelSize2",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+	},
+	
+	BarrelSize3 = {
+		parentPerkId = "BarrelSize1",
+		direction = Direction.upLeft,
+		icon = "rbxassetid://",
+		text = "BarrelSize3",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+	},
+	
+	
+	BarrelSize4 = {
+		parentPerkId = "BarrelSize1",
+		direction = Direction.upLeft,
+		icon = "rbxassetid://",
+		text = "BarrelSize4",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+	},
+	
+	
+	BarrelSize5 = {
+		parentPerkId = "BarrelSize1",
+		direction = Direction.upLeft,
+		icon = "rbxassetid://",
+		text = "BarrelSize5",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+	},
+	
+	BarrelReload1 = {
+		parentPerkId = "BarrelSize1",
+		direction = Direction.upLeft,
+		icon = "rbxassetid://",
+		text = "BarrelReload1",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+	},
+	
+	BarrelReload2 = {
+		parentPerkId = "BarrelReload1",
+		direction = Direction.upLeft,
+		icon = "rbxassetid://",
+		text = "BarrelReload2",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+	},
+	
+	BarrelReload3 = {
+		parentPerkId = "BarrelReload1",
+		direction = Direction.upLeft,
+		icon = "rbxassetid://",
+		text = "BarrelReload3",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+	},
+	
+	BarrelReload4 = {
+		parentPerkId = "BarrelReload1",
+		direction = Direction.upLeft,
+		icon = "rbxassetid://",
+		text = "BarrelReload4",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+	},
+
+	BombPower1 = {
+		parentPerkId = "root",
+		direction = Direction.up,
+		icon = "rbxassetid://",
+		text = "BombPower1",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = true,
+	},
+	
+	BombPower2 = {
+		parentPerkId = "BombPower1",
+		direction = Direction.up,
+		icon = "rbxassetid://",
+		text = "BombPower2",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	BombPower3 = {
+		parentPerkId = "BombPower1",
+		direction = Direction.up,
+		icon = "rbxassetid://",
+		text = "BombPower3",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+
+
+	BombPower4 = {
+		parentPerkId = "BombPower1",
+		direction = Direction.up,
+		icon = "rbxassetid://",
+		text = "BombPower4",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+
+	BombPower5 = {
+		parentPerkId = "BombPower1",
+		direction = Direction.up,
+		icon = "rbxassetid://",
+		text = "BombPower5",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+
+
+	BombReload1 = {
+		parentPerkId = "BombPower1",
+		direction = Direction.upRight,
+		icon = "rbxassetid://",
+		text = "BombReload1",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	BombReload2 = {
+		parentPerkId = "BombReload1",
+		direction = Direction.upRight,
+		icon = "rbxassetid://",
+		text = "BombReload2",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	BombReload3 = {
+		parentPerkId = "BombReload1",
+		direction = Direction.upRight,
+		icon = "rbxassetid://",
+		text = "BombReload3",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+
+	BulletPower1 = {
+		parentPerkId = "root",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "BulletPower1",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = true,
+	},
+	
+	BulletPower2 = {
+		parentPerkId = "BulletPower1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "BulletPower2",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	BulletPower3 = {
+		parentPerkId = "BulletPower1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "BulletPower3",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	BulletPower4 = {
+		parentPerkId = "BulletPower1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "BulletPower4",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	BulletPower5 = {
+		parentPerkId = "BulletPower1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "BulletPower5",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	CryticalChance1 = {
+		parentPerkId = "BulletPower1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "CryticalChance1",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	CryticalChance2 = {
+		parentPerkId = "CryticalChance1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "CryticalChance2",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	CryticalChance3 = {
+		parentPerkId = "BulletPower1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "CryticalChance3",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	
+	Armour1 = {
+		parentPerkId = "root",
+		direction = Direction.upRight,
+		icon = "rbxassetid://",
+		text = "Armour1",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = true,
+	},
+	
+	Armour2 = {
+		parentPerkId = "Armour1",
+		direction = Direction.upRight,
+		icon = "rbxassetid://",
+		text = "Armour2",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+
+
+	Armour3 = {
+		parentPerkId = "Armour1",
+		direction = Direction.upRight,
+		icon = "rbxassetid://",
+		text = "Armour3",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+
+	
+	TothemBoost1 = {
+		parentPerkId = "Armour1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "TothemBoost1",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	TothemBoost2 = {
+		parentPerkId = "TothemBoost1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "TothemBoost2",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	TothemBoost3 = {
+		parentPerkId = "TothemBoost1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "TothemBoost3",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	TothemBoost4 = {
+		parentPerkId = "TothemBoost1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "TothemBoost4",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	TothemBoost5 = {
+		parentPerkId = "TothemBoost1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "TothemBoost5",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	ClassBoost1 = {
+		parentPerkId = "TothemBoost1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "ClassBoost1",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	ClassBoost2 = {
+		parentPerkId = "ClassBoost1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "ClassBoost2",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	ClassBoost3 = {
+		parentPerkId = "ClassBoost1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "ClassBoost3",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	ClassBoost4 = {
+		parentPerkId = "ClassBoost1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "ClassBoost4",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	ClassBoost5 = {
+		parentPerkId = "ClassBoost1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "ClassBoost5",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	
+	
+	Speed1 = {
+		parentPerkId = "root",
+		direction = Direction.downLeft,
+		icon = "rbxassetid://",
+		text = "Speed1",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = true,
+	},
+	
+	Speed2 = {
+		parentPerkId = "Speed1",
+		direction = Direction.downLeft,
+		icon = "rbxassetid://",
+		text = "Speed2",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	Speed3 = {
+		parentPerkId = "Speed1",
+		direction = Direction.downLeft,
+		icon = "rbxassetid://",
+		text = "Speed3",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	Health1 = {
+		parentPerkId = "Speed1",
+		direction = Direction.downLeft,
+		icon = "rbxassetid://",
+		text = "Health1",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	Health2 = {
+		parentPerkId = "Speed1",
+		direction = Direction.downLeft,
+		icon = "rbxassetid://",
+		text = "Health2",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	Health3 = {
+		parentPerkId = "Speed1",
+		direction = Direction.downLeft,
+		icon = "rbxassetid://",
+		text = "Health3",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	Health4 = {
+		parentPerkId = "Speed1",
+		direction = Direction.downLeft,
+		icon = "rbxassetid://",
+		text = "Health4",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	
+	Health5 = {
+		parentPerkId = "Speed1",
+		direction = Direction.downLeft,
+		icon = "rbxassetid://",
+		text = "Health5",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	Health6 = {
+		parentPerkId = "Speed1",
+		direction = Direction.downLeft,
+		icon = "rbxassetid://",
+		text = "Health6",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	
+	Health7 = {
+		parentPerkId = "Speed1",
+		direction = Direction.downLeft,
+		icon = "rbxassetid://",
+		text = "Health7",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	Jump1 = {
+		parentPerkId = "Speed1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "Jump1",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+	
+	Jump2 = {
+		parentPerkId = "Jump1",
+		direction = Direction.downRight,
+		icon = "rbxassetid://",
+		text = "Jump2",
+		cost = {
+			amount = 50,
+			currencyIcon = "",
+		},
+		inheritVisibility = false,
+	},
+
+
+}
+
+return Perks

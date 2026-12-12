@@ -1,0 +1,40 @@
+{
+    "moduleDirs": [
+        "src",
+        "pkg",
+        "server-pkg"
+    ],
+    "output": "types/globalTypes.d.luau",
+    "extensions": [
+        ".luau",
+        ".lua"
+    ],
+    "ignore": [
+        "init.meta",
+        "jest.config",
+        "spec"
+    ],
+    "schemaModule": "Schema",
+    "networkModule": "Network",
+    "services": [
+        "ReplicatedStorage",
+        "ServerScriptService",
+        "ServerStorage",
+        "StarterGui",
+        "StarterPlayerScripts",
+        "StarterPack",
+        "Workspace",
+        "Players",
+        "RunService",
+        "TweenService",
+        "UserInputService",
+        "HttpService",
+        "SoundService",
+        "CollectionService",
+        "PathfindingService",
+        "MarketplaceService",
+        "TextService",
+        "ContentProvider",
+        "DataStoreService"
+    ]
+}
