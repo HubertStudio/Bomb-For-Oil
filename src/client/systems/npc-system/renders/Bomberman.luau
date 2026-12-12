@@ -10,6 +10,8 @@ local StatsIndicator = shared("StatsIndicator")
 local RenderDamage = shared("RenderDamage")
 local BaseRenderer = shared("BaseRenderer")
 local Spr = shared("Spr")
+-- Its limbs' springs as much slower as the world is when they are set off
+local worldClock = shared("worldClock")
 local EnemyCombatConfig = shared("EnemyCombatConfig")
 
 local Npc2Renderer = {}
@@ -552,7 +554,7 @@ end
 function Npc2Renderer:_restWalkPose()
 	for _, entry in self.walkMotors do
 		local spring = entry.config.spring
-		Spr.target(entry.motor, spring.damping, spring.frequency, {
+		Spr.target(entry.motor, spring.damping, spring.frequency * worldClock.scale(), {
 			Transform = restTransform(entry.config),
 		})
 	end
@@ -587,7 +589,7 @@ function Npc2Renderer:_applyAttackGuard()
 		return
 	end
 
-	Spr.target(left, ATTACK_GUARD_SPRING.damping, ATTACK_GUARD_SPRING.frequency, {
+	Spr.target(left, ATTACK_GUARD_SPRING.damping, ATTACK_GUARD_SPRING.frequency * worldClock.scale(), {
 		-- From the same forward rest as the walk, raised about the walk's axis and
 		-- twisted about the other one
 		Transform = CFrame.fromAxisAngle(ARM_SWING_AXIS, ATTACK_LEFT_SWING)
@@ -609,7 +611,7 @@ function Npc2Renderer:_applyAttackSwing(kicked: boolean)
 	local spring = if kicked then ATTACK_RECOIL_SPRING else ATTACK_SETTLE_SPRING
 	local angle = if kicked then ATTACK_RIGHT_RECOIL else ATTACK_RIGHT_AIM
 
-	Spr.target(right, spring.damping, spring.frequency, {
+	Spr.target(right, spring.damping, spring.frequency * worldClock.scale(), {
 		Transform = CFrame.fromAxisAngle(ARM_SWING_AXIS, angle) * ARM_FORWARD,
 	})
 end

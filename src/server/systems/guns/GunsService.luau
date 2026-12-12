@@ -16,6 +16,11 @@
 	do own; otherwise the tier's own first gun (G1T2, ...), the one every player
 	starts out owning -- never nothing, for a tier they paid bones to reach.
 
+	Or a lower tier's, picked from the column over the hotbar
+	(GunTierPickerController, through PickTier): any tier they have reached,
+	never one above it. Their pick holds through every spawn, till they pick
+	again or buy the next tier, which hands them that one.
+
 	It wears its skin: the one the player has on that gun (EquippedSkins), if
 	they own it for that gun (OwnedSkins) -- checked again here every time,
 	never taken from anything a client says: skins are bought with Robux. Put
@@ -32,9 +37,12 @@
 	other way.
 ]=]
 
+local Players = game:GetService("Players")
 local ServerStorage = game:GetService("ServerStorage")
 
+local Net = shared("Net")
 local Users = shared("Data")
+local OnboardingPhase = shared("OnboardingPhase")
 local Skins = shared("Skins")
 local gunSkin = shared("gunSkin")
 local GunTierConfig = shared("GunTierConfig")
@@ -48,10 +56,21 @@ local TIER_ATTRIBUTE = "GunTier"
 -- Marked on every gun handed out here
 local MARK = "IsEquippedGun"
 
+-- A pick of a lower tier (PickTier) at most this often, in seconds: each one
+-- takes a gun away and makes another
+local PICK_WAIT = 1
+
+local pickRequest = Net.Server("Guns"):Rpc("PickTier")
+
 local GunsService = {}
 
 -- [gunId] = true, once warned that it is not in ServerStorage.Guns
 local warned = {}
+
+-- [player] = the tier they picked, under the one they have reached (tierOf)
+local picked: { [Player]: number } = {}
+-- [player] = os.clock() at their last pick
+local lastPick: { [Player]: number } = {}
 
 -- The Tool for the gun `gunId`, from its tier's folder, or nil
 local function template(gunId: string): Tool?
@@ -89,13 +108,37 @@ local function ownedIn(user, tier: string): { string }
 	return if type(forTier) == "table" then forTier else {}
 end
 
--- The tier `player` is at now, 1 to TIER_COUNT
-local function tierOf(player: Player): number
+-- The tier `player` has reached, 1 to TIER_COUNT: the highest bought
+local function reachedOf(player: Player): number
 	local tier = player:GetAttribute(TIER_ATTRIBUTE)
 	if type(tier) ~= "number" then
 		tier = GunTierConfig.Init
 	end
 	return math.clamp(math.floor(tier), 1, TIER_COUNT)
+end
+
+-- The tier whose gun `player` is to carry: the one they picked, while it is
+-- under the one they have reached; else that one
+local function tierOf(player: Player): number
+	local reached = reachedOf(player)
+	local pick = picked[player]
+	if pick and pick >= 1 and pick < reached then
+		return pick
+	end
+	return reached
+end
+
+-- The tier of the gun handed out here that `player` has now, held or in the
+-- Backpack (G1T3 is 3), or nil
+local function carriedTier(player: Player): number?
+	for _, holder in { player:FindFirstChildOfClass("Backpack"), player.Character } do
+		for _, tool in holder:GetChildren() do
+			if tool:IsA("Tool") and tool:GetAttribute(MARK) then
+				return tonumber(string.match(tool.Name, "T(%d+)$"))
+			end
+		end
+	end
+	return nil
 end
 
 --[=[
@@ -139,6 +182,12 @@ end
 -- `user`'s gun for the tier they are at, in its skin, in place of whatever
 -- was handed out before -- in their hand if the old one was
 local function giveTierGun(user)
+	-- None while the Cutscene place's cutscene plays: the gun in hand there is
+	-- the cutscene's own (CutsceneService). Handed out with the character the
+	-- tutorial starts with.
+	if OnboardingPhase.isCutscene() then
+		return
+	end
 	local player = user:getInstance()
 	local backpack = player and player:FindFirstChildOfClass("Backpack")
 	local character = player and player.Character
@@ -187,10 +236,50 @@ function GunsService:onStart()
 			giveTierGun(user)
 		end)
 
-		-- A tier bought: the gun swapped for that tier's
+		-- A tier bought: the gun swapped for that tier's, whatever was picked
 		player:GetAttributeChangedSignal(TIER_ATTRIBUTE):Connect(function()
+			picked[player] = nil
 			giveTierGun(user)
 		end)
+	end)
+
+	--[=[
+		A tier picked from the column over the hotbar (GunTierPickerController):
+		its gun in place of the one carried, if it is a tier they have reached
+		-- bought with bones, so Tier V only with its pass (increaseGunTier).
+		True, or false and why: "locked" (not reached), "wait" (picked again
+		too soon).
+	]=]
+	pickRequest:OnRequest(function(caller, tier)
+		-- Net hands over the wrapped user once their data is ready
+		local user = if type(caller) == "table" and type(caller.getInstance) == "function" then caller else nil
+		local player = user and user:getInstance()
+		if not player or type(tier) ~= "number" or tier ~= math.floor(tier) then
+			return false, "invalid"
+		end
+		local reached = reachedOf(player)
+		if tier < 1 or tier > reached then
+			return false, "locked"
+		end
+		-- Carried already: nothing to swap
+		if tier == tierOf(player) and carriedTier(player) == tier then
+			return true
+		end
+		local now = os.clock()
+		local last = lastPick[player]
+		if last and now - last < PICK_WAIT then
+			return false, "wait"
+		end
+		lastPick[player] = now
+
+		picked[player] = if tier < reached then tier else nil
+		giveTierGun(user)
+		return true
+	end)
+
+	Players.PlayerRemoving:Connect(function(player)
+		picked[player] = nil
+		lastPick[player] = nil
 	end)
 end
 

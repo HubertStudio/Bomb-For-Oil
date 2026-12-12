@@ -451,18 +451,19 @@ function playCollapse.play(model: Model, part: BasePart, heard: boolean?, always
 	-- whichever piece moved -- and anything that glows, streams or hums put
 	-- out: the life goes out of it
 	local parts = {}
-	local seeThrough = false
 	for _, descendant in model:GetDescendants() do
 		if descendant:IsA("JointInstance") or descendant:IsA("WeldConstraint") then
 			descendant:Destroy()
 		elseif descendant:IsA("BasePart") then
 			if descendant.Transparency < 1 then
 				table.insert(parts, descendant)
-				-- Faded for a gun aimed through it (DefenceSeeThroughController):
-				-- it comes down faded, without the ash, which would fill it in
-				if descendant.LocalTransparencyModifier > 0 then
-					seeThrough = true
-				end
+				-- Solid again if it was faded for a gun aimed through it
+				-- (DefenceSeeThroughController): the one breaking is most often
+				-- the very one being aimed through, at the zombies breaking it,
+				-- and faded it came down as a faint flicker that read as it
+				-- simply vanishing. The see-through lets go of it as the model
+				-- goes, below, so nothing fades it again.
+				descendant.LocalTransparencyModifier = 0
 			end
 		elseif descendant:IsA("ParticleEmitter") or descendant:IsA("Beam") or descendant:IsA("Trail")
 			or descendant:IsA("Light")
@@ -646,7 +647,7 @@ function playCollapse.play(model: Model, part: BasePart, heard: boolean?, always
 
 	-- The ash, over the whole of it at once
 	local ash = nil
-	if not light and not seeThrough then
+	if not light then
 		ash = Instance.new("Highlight")
 		ash.FillColor = ASH_COLOR
 		ash.FillTransparency = 1

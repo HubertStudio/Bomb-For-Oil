@@ -257,10 +257,14 @@ end
 	the camera last was, in front of the next life's. This runs from here,
 	which outlives every character.
 
-	None of these moments can have a live blaster out: a new character's blaster
-	brings its own view model when it is equipped. Taken out of the world rather
-	than destroyed, so a late cleanup of the old controller -- which reparents
-	its model -- does not throw on a destroyed one.
+	None of these moments can have a live blaster out -- a new character's
+	blaster brings its own view model when it is equipped -- but one: as this
+	starts, with the game's client, a slow phone can have the gun drawn
+	already, and taking its view model then left the gun in the hands unseen,
+	its screens up and its shots failing (the user, 12-07). So as a life
+	starts, a drawn gun's is spared (inUse). Taken out of the world rather than
+	destroyed, so a late cleanup of the old controller -- which reparents its
+	model -- does not throw on a destroyed one.
 ]=]
 function RealismHelper:ClearViewModelsOnRespawn()
 	local assets = ReplicatedStorage:WaitForChild("Assets", 10)
@@ -270,26 +274,56 @@ function RealismHelper:ClearViewModelsOnRespawn()
 		return
 	end
 
-	local function clear()
+	local player = Players.LocalPlayer
+
+	-- Whether `model` is the view model of a gun drawn in this life's hands
+	-- right now
+	local function inUse(model: Instance): boolean
+		local character = player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if not (humanoid and humanoid.Health > 0) then
+			return false
+		end
+		for _, name in { "BlasterController", "TeslaGunController" } do
+			local ok, list = pcall(function()
+				return shared(name).all()
+			end)
+			if ok and type(list) == "table" then
+				for _, controller in list do
+					local view = controller.viewModelController
+					local tool = controller.blaster
+					if view and view.model == model and view.enabled and tool and tool.Parent == character then
+						return true
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	-- `spare`: all but a drawn gun's (inUse)
+	local function clear(spare: boolean?)
 		for _, child in workspace:GetChildren() do
-			if child:IsA("Model") and templates:FindFirstChild(child.Name) then
+			if child:IsA("Model") and templates:FindFirstChild(child.Name) and not (spare and inUse(child)) then
 				child.Parent = nil
 			end
 		end
 	end
 
-	local player = Players.LocalPlayer
-
 	local function watch(character: Model)
-		clear()
+		clear(true)
 		local humanoid = character:WaitForChild("Humanoid", 10)
 		if humanoid and humanoid:IsA("Humanoid") then
-			humanoid.Died:Connect(clear)
+			humanoid.Died:Connect(function()
+				clear()
+			end)
 		end
 	end
 
 	player.CharacterAdded:Connect(watch)
-	player.CharacterRemoving:Connect(clear)
+	player.CharacterRemoving:Connect(function()
+		clear()
+	end)
 	if player.Character then
 		task.spawn(watch, player.Character)
 	end

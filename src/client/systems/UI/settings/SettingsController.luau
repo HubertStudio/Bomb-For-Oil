@@ -29,7 +29,10 @@
 
 	Opened by the lobby's gear on Roblox's top bar (its HudController,
 	SETTINGS_BUTTON): a TopbarPlus icon, made with the copy Satchel carries,
-	reached as BackpackOffController reaches it. It opens and closes as the
+	reached as BackpackOffController reaches it -- at the bar's right end on a
+	touch screen, out of the way of the HUD's plate in the middle of its row
+	(the user, 12-11: "the setting button move it to the right top corner");
+	at its left, by Roblox's own buttons, on a computer. It opens and closes as the
 	game-pass shop does (PassShopController): a little pop as its shade comes
 	up and the game blurs behind it, nothing else on screen while it is up
 	and the gun out of the hands (uiCurtain), the mouse the player's
@@ -45,6 +48,7 @@ local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
+local GameHud = shared("GameHud")
 local SoundController = shared("SoundController")
 local UiAssets = shared("UiAssets")
 local UiButton = shared("UiButton")
@@ -305,7 +309,8 @@ function SettingsController:_bind(gui: ScreenGui): boolean
 	return true
 end
 
--- The lobby's gear on Roblox's top bar, opening this; waits for Satchel
+-- The lobby's gear on Roblox's top bar, opening this; waits for Satchel. At
+-- the bar's right end while the HUD is a touch screen's (GameHud.onLayout)
 function SettingsController:_addGear()
 	local playerScripts = LocalPlayer:WaitForChild("PlayerScripts")
 	local loader = playerScripts:WaitForChild(SATCHEL, WAIT)
@@ -326,6 +331,14 @@ function SettingsController:_addGear()
 		icon:oneClick()
 		icon.selected:Connect(function()
 			self:Open()
+		end)
+		local side = nil
+		GameHud.onLayout(function(touch: boolean)
+			local want = if touch then "Right" else "Left"
+			if want ~= side then
+				side = want
+				icon:align(want)
+			end
 		end)
 	end)
 	if not ok then

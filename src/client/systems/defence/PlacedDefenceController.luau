@@ -321,6 +321,12 @@ local function broken(part: BasePart): boolean
 		return false
 	end
 
+	-- Said outright by the server, which marks a broken one before it takes it
+	-- away (BarracksService:_updateDefences)
+	if part:GetAttribute("Broken") then
+		return true
+	end
+
 	local hitpoints = part:GetAttribute("Hitpoints")
 	if type(hitpoints) == "number" and hitpoints <= 0 then
 		return true

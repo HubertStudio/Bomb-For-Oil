@@ -12,7 +12,7 @@ Aether.Launch({
 		ReplicatedStorage.Shared,
 		script,
 	},
-	Systems = {
+	Systems = {	
 		script:WaitForChild("systems"),
 	},
 	Data = {

@@ -1,4 +1,5 @@
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local TeleportService = game:GetService("TeleportService")
 
 local LobbyConfig = shared("LobbyConfig")
@@ -10,17 +11,25 @@ local PetrolService = shared("PetrolService")
 local Net = shared("Net")
 local toPlayer = shared("toPlayer")
 local settleDeadBody = shared("settleDeadBody")
+local Onboarding = shared("Onboarding")
+local OnboardingPhase = shared("OnboardingPhase")
+local TutorialService = shared("TutorialService")
+local CutsceneService = shared("CutsceneService")
 local DifficultyConfig = shared("DifficultyConfig")
+local DayNightConfig = shared("DayNightConfig")
+-- The Cutscene place's analytics: which of the buttons get pressed
+local Funnels = shared("Funnels")
 
 local ns = Net.Server("Gameplay")
 local stateChanged = ns:Event("StateChanged")
 local gameplayStarted = ns:Event("GameplayStarted")
 
--- The Day/Night button (DayNightController): by day it starts the night, by
--- night it calls Day -- which comes once the wave on the field is wiped out --
--- and pressed again it takes that back. Everyone is told who pressed it and
--- what it did, as (userId, name, action): "Night", "Day" or "Cancel" -- or
--- "Skip", for the SkipWave button.
+-- The START NIGHT button (DayNightController): by day it starts the night
+-- before the day's clock runs out; by night there is none -- the night is its
+-- waves, and Day comes after the last (the user, 12-11). Everyone is told who
+-- pressed it and what it did, as (userId, name, action): "Night" -- or
+-- "NightAuto" (userId 0) when the day's clock brought it -- or "Skip", for
+-- the SkipWave button.
 local requestSwitch = ns:Rpc("RequestDayNight")
 local switchPressed = ns:Event("DayNightPressed")
 -- The SkipWave button: the next wave now, on top of what is left of this one
@@ -50,6 +59,54 @@ local RESPAWN_IMMUNITY = 5
 -- Seconds a rebuilt tank takes no damage
 local REBUILD_TANK_IMMUNITY = 10
 
+-- The tutorial runs this same game without the respawn screen: dying, or
+-- the tank falling, is the end of the tutorial -- their save's TutorialDone
+-- set -- and takes a player straight on to the Lobby (_leaveTutorial). The
+-- screen comes up only should that teleport fail. In the Tutorial place,
+-- and in the Cutscene place once its cutscene is over (OnboardingPhase).
+local function inTutorial(): boolean
+	return OnboardingPhase.isTutorial()
+end
+-- The Cutscene place's cutscene, before its tutorial: no day, the night
+-- from the start (StartGameplay), and dying or the tank falling is the
+-- cutscene's end -- never a respawn screen -- the tutorial following it on
+-- this same server (CutsceneService:ToTutorial)
+local function inCutscene(): boolean
+	return OnboardingPhase.isCutscene()
+end
+-- Seconds a player's death, and the tank falling, are seen for before the
+-- screen goes black
+local DEATH_PAUSE = 1.5
+local TANK_PAUSE = 2.5
+-- In the cutscene a death is not seen at all: that player's screen goes
+-- black as they die (SpawnIntroController), and the switch to the tutorial
+-- waits only this long for it
+-- Short (the user, 12-10: "for blinking, the black screen is too long"): 0.5 before
+local CUTSCENE_DEATH_PAUSE = 0.15
+
+-- A spawn tried again should it fail: a LoadCharacter that throws or comes
+-- back without a character -- the avatar service slow to answer, a hiccup as
+-- they arrive -- is tried again SPAWN_RETRY later, SPAWN_TRIES times in all
+-- (the user, 12-07, in the cutscene: "make sure that my character always load")
+local SPAWN_TRIES = 10
+local SPAWN_RETRY = 2
+-- Seconds the screen takes to go black before the teleport: set on the
+-- player while it does (TutorialCover fades the black in on it)
+local LEAVE_FADE = 0.6
+local LEAVING_ATTRIBUTE = "TeleportingOut"
+-- How long a day lasts before the night comes by itself, in seconds
+-- (DayNightConfig), and how often the day's clock looks at the time
+local DAY_LENGTH = math.max(1, DayNightConfig.dayLength or 180)
+local DAY_CLOCK_TICK = 0.25
+
+-- The tutorial holds the START NIGHT and SkipWave buttons back until its
+-- steps reach them (TutorialService): TutorialLockNight and TutorialLockSkip
+-- on the workspace, true while held. The buttons hide on the same attributes
+-- (DayNightController), and the day's clock waits while the night is held
+-- (_startDayClock).
+local function locked(button: string): boolean
+	return workspace:GetAttribute("TutorialLock" .. button) == true
+end
 
 -- The starting area, inside the base
 local StartModel = workspace:WaitForChild("Base"):WaitForChild("StartModel")
@@ -57,9 +114,8 @@ local StartModel = workspace:WaitForChild("Base"):WaitForChild("StartModel")
 local GameplayService = {
 	_dayNight = nil,
 	_ended = false,
-	-- Day has been called for: it comes once the wave on the field is wiped
-	-- out, and no other wave follows it
-	_dayRequested = false,
+	-- The day's clock (_startDayClock): the running one's token
+	_dayClock = 0,
 
 	-- Players already on their way out, so nothing tries to send them twice.
 	-- Weak-keyed: a player who leaves takes their entry with them.
@@ -177,7 +233,9 @@ end
 	The tank falling is the loss condition: there is nothing left to defend and
 	nothing left to sell, so the round is over rather than merely going badly.
 	The world stops and everyone gets the respawn screen -- nobody is sent
-	anywhere until they press its Lobby button.
+	anywhere until they press its Lobby button. In the Tutorial everyone is
+	sent on to the Lobby instead (_leaveTutorial); in the cutscene, it is over
+	and the tutorial follows (CutsceneService:ToTutorial).
 
 	Guarded, because the tank can take its last several hits on the same tick.
 	The day/night cycle is frozen with it, so nobody can switch a lost run.
@@ -197,10 +255,21 @@ function GameplayService:EndRun()
 	if self._dayNight then
 		self._dayNight:stop()
 	end
+	self:_stopDayClock()
 
 	runEnded:FireAll()
+	if inCutscene() then
+		for _, player in Players:GetPlayers() do
+			task.spawn(CutsceneService.ToTutorial, CutsceneService, player, TANK_PAUSE)
+		end
+		return
+	end
 	for _, player in Players:GetPlayers() do
-		self:_showScreen(player, "TankDestroyed")
+		if inTutorial() then
+			task.spawn(self._leaveTutorial, self, player, "TankDestroyed", TANK_PAUSE)
+		else
+			self:_showScreen(player, "TankDestroyed")
+		end
 	end
 	self:_updatePlayAgain()
 end
@@ -221,6 +290,41 @@ function GameplayService:_hideScreen(player: Player)
 		self._screenUp[player] = nil
 		hideRespawn:Fire(player)
 	end
+end
+
+--[=[
+	In the Tutorial: `player` marked as been through it, if they weren't already
+	(TutorialService:MarkDone), and on to the Lobby `pause` seconds after what
+	sent them -- their death, or the tank falling (`reason`, as the respawn
+	screen has it) -- the screen going black first. Should the teleport fail
+	they get the respawn screen after all, never left dead with nothing to
+	press.
+]=]
+function GameplayService:_leaveTutorial(player: Player, reason: string, pause: number)
+	if self._returning[player] then
+		return
+	end
+	self._returning[player] = true
+
+	TutorialService:MarkDone(player)
+
+	task.wait(pause)
+	if not player:IsDescendantOf(Players) then
+		return
+	end
+	player:SetAttribute(LEAVING_ATTRIBUTE, true)
+	task.wait(LEAVE_FADE)
+
+	if RunService:IsStudio() then
+		print(("[Tutorial] %s would go to the Lobby now (not in Studio)"):format(player.Name))
+	elseif Onboarding.teleport(player, Onboarding.LOBBY) then
+		return
+	end
+
+	player:SetAttribute(LEAVING_ATTRIBUTE, nil)
+	self._returning[player] = nil
+	self:_showScreen(player, reason)
+	self:_updatePlayAgain()
 end
 
 --[=[
@@ -254,11 +358,18 @@ function GameplayService:_nobodyAlive(leaving: Player?): boolean
 end
 
 --[=[
-	Whether the respawn screen offers Lobby and PlayAgain: the tank is down --
-	the way back is a Rebuild -- or nobody is alive, each of them coming back
-	with a Respawn.
+	Whether a vote to play again can be taken: the respawn screen's window is
+	up, with PlayAgain and Lobby -- the tank is down, the way back a Rebuild,
+	or nobody is alive, each of them coming back with a Respawn. Never in the
+	Cutscene place (OnboardingPhase), whose only way out is the Lobby (the
+	user, 12-09: "from cutscene place he can go only to lobby"): a new game
+	there would be another Cutscene server, the cutscene from the start. Its
+	window has no PLAY AGAIN (RespawnController).
 ]=]
 function GameplayService:_playAgainOffered(): boolean
+	if OnboardingPhase.get() ~= nil then
+		return false
+	end
 	return self._ended or self:_nobodyAlive()
 end
 
@@ -440,7 +551,9 @@ function GameplayService:Rebuild(buyer: Player)
 		if state == "Night" then
 			dayNight:switchTo("Day")
 		elseif state == "Day" then
+			-- And the day's clock over again, a full day to get ready in
 			TrainService:StartTrains()
+			self:_startDayClock()
 		end
 	end
 
@@ -450,50 +563,78 @@ function GameplayService:Rebuild(buyer: Player)
 end
 
 --[=[
-	Whether Day has been called for. Told to the waves -- the one on the field
-	is the night's last -- and to the clients, as the DayRequested attribute.
+	The day's clock (the user, 12-11: "once every 3 minutes the night to come
+	automatically"): DAY_LENGTH seconds from now the night comes by itself,
+	the time it comes at on the workspace as NightAt (the server's time, for
+	the top bar's countdown: DayNightController). Started as each day settles
+	in, and again after a Rebuild by day; stopped as the night comes, by the
+	button or by the clock, and when the run is lost. While the run is lost it
+	holds, rather than bring a night nobody can fight.
+
+	Held as well while the tutorial holds the night back (TutorialLockNight:
+	its oil, till it says to start the night): no NightAt, and no time going
+	by -- then a whole day from the moment it lets the night go.
 ]=]
-function GameplayService:_setDayRequested(requested: boolean)
-	self._dayRequested = requested
-	NPCService:SetFinalWave(requested)
-	workspace:SetAttribute("DayRequested", if requested then true else nil)
+function GameplayService:_startDayClock()
+	self._dayClock += 1
+	local token = self._dayClock
+	local nightAt: number? = nil
+	-- NightAt as it is now: none while held, else set the once
+	local function wind()
+		if locked("Night") then
+			nightAt = nil
+		elseif nightAt == nil then
+			nightAt = workspace:GetServerTimeNow() + DAY_LENGTH
+		end
+		if workspace:GetAttribute("NightAt") ~= nightAt then
+			workspace:SetAttribute("NightAt", nightAt)
+		end
+	end
+	wind()
+	task.spawn(function()
+		while self._dayClock == token do
+			wind()
+			local dayNight = self._dayNight
+			if
+				nightAt
+				and dayNight
+				and not self._ended
+				and dayNight:getState() == "Day"
+				and workspace:GetServerTimeNow() >= nightAt
+				and dayNight:switchTo("Night")
+			then
+				switchPressed:FireAll(0, "", "NightAuto")
+				return
+			end
+			task.wait(DAY_CLOCK_TICK)
+		end
+	end)
+end
+
+function GameplayService:_stopDayClock()
+	self._dayClock += 1
+	workspace:SetAttribute("NightAt", nil)
 end
 
 --[=[
-	The Day/Night button, pressed by `player`. By day the night starts, at
-	once. By night it calls Day, which comes as soon as the wave on the field
-	is wiped out -- straight away when the night is between waves -- and
-	pressed again before then, takes that back.
+	The START NIGHT button, pressed by `player`: by day the night starts, at
+	once, before the day's clock runs out. By night there is nothing to press:
+	the night is its waves, and Day comes after the last (the user, 12-11).
 
-	Refused while the sky is still fading from one to the other, once the run
-	is lost, and from a dead player.
+	Refused by night, while the sky is still fading from one to the other,
+	while the tutorial holds the night back, once the run is lost, and from a
+	dead player.
 ]=]
 function GameplayService:RequestSwitch(player: Player): boolean
 	local dayNight = self._dayNight
 	if not dayNight or self._ended or isDead(player) then
 		return false
 	end
-
-	local state = dayNight:getState()
-	if state == "Day" then
-		if not dayNight:switchTo("Night") then
-			return false
-		end
-		switchPressed:FireAll(player.UserId, player.DisplayName, "Night")
-		return true
-	end
-
-	if state ~= "Night" then
+	if dayNight:getState() ~= "Day" or locked("Night") or not dayNight:switchTo("Night") then
 		return false
 	end
-
-	self:_setDayRequested(not self._dayRequested)
-	switchPressed:FireAll(player.UserId, player.DisplayName, if self._dayRequested then "Day" else "Cancel")
-
-	-- Nothing left on the field to wait for
-	if self._dayRequested and NPCService:IsBetweenWaves() then
-		dayNight:switchTo("Day")
-	end
+	switchPressed:FireAll(player.UserId, player.DisplayName, "Night")
+	Funnels.button(player, "StartNight")
 	return true
 end
 
@@ -507,10 +648,11 @@ function GameplayService:SkipWave(player: Player): boolean
 	if not dayNight or self._ended or isDead(player) or dayNight:getState() ~= "Night" then
 		return false
 	end
-	if not NPCService:SkipWave() then
+	if locked("Skip") or not NPCService:SkipWave() then
 		return false
 	end
 	switchPressed:FireAll(player.UserId, player.DisplayName, "Skip")
+	Funnels.button(player, "SkipWave")
 	return true
 end
 
@@ -534,6 +676,53 @@ function GameplayService:_setDifficulty(sent: string?)
 	NPCService:SetDifficulty(name)
 end
 
+--[=[
+	The day/night cycle settling into `state`, or fading towards `nextState`
+	(Transitioning), played out on the world: the trains, the waves, the
+	revives. Every cycle's (StartGameplay, StartTutorialRun).
+]=]
+function GameplayService:_onDayNight(state: string, nextState: string?)
+	-- On the workspace as well as told, for a player joining later: a day
+	-- lasts minutes, and with no event in all that time they would have
+	-- nothing to go on. Where a fade is heading first, so whatever reacts
+	-- to the state finds it already written. The day's clock (NightAt)
+	-- written before the day it belongs to, for the same reason, and taken
+	-- away only once the state has moved on, so the day's bar is never told
+	-- it has no clock while it is still day.
+	if state == "Day" then
+		self:_startDayClock()
+	end
+	workspace:SetAttribute("DayNightNext", if state == "Transitioning" then nextState else nil)
+	workspace:SetAttribute("DayNight", state)
+	if state ~= "Day" then
+		self:_stopDayClock()
+	end
+
+	if state == "Transitioning" then
+		-- The lighting fade is starting; tell clients so their UI can
+		-- animate the transition in step with it. The train goes with the
+		-- fade: off as the day ends, coming in as the next one dawns.
+		stateChanged:FireAll(state, nextState)
+		if nextState == "Day" then
+			TrainService:StartTrains()
+		elseif nextState == "Night" then
+			TrainService:StopTrains()
+		end
+		return
+	end
+
+	stateChanged:FireAll(state)
+	if state == "Day" then
+		TrainService:StartTrains()
+		NPCService:StopNight()
+		-- Whoever fell in the night comes back, as long as someone held on
+		self:_reviveSurvivedNight()
+	elseif state == "Night" then
+		TrainService:StopTrains()
+		NPCService:StartNight()
+	end
+end
+
 function GameplayService:StartGameplay()
 	self._dayNight = DayNight.new()
 	gameplayStarted:FireAll()
@@ -544,46 +733,21 @@ function GameplayService:StartGameplay()
 	StartModel:Destroy()
 
 	self._dayNight:onChange(function(state, nextState)
-		-- On the workspace as well as told, for a player joining later: a day
-		-- lasts as long as the players want it to, and with no event in all
-		-- that time they would have nothing to go on. Where a fade is heading
-		-- first, so whatever reacts to the state finds it already written.
-		workspace:SetAttribute("DayNightNext", if state == "Transitioning" then nextState else nil)
-		workspace:SetAttribute("DayNight", state)
-
-		if state == "Transitioning" then
-			-- The lighting fade is starting; tell clients so their UI can
-			-- animate the transition in step with it. The train goes with the
-			-- fade: off as the day ends, coming in as the next one dawns.
-			stateChanged:FireAll(state, nextState)
-			if nextState == "Day" then
-				TrainService:StartTrains()
-			elseif nextState == "Night" then
-				TrainService:StopTrains()
-			end
-			return
-		end
-
-		stateChanged:FireAll(state)
-		if state == "Day" then
-			-- Day came; the next night starts uncalled
-			self:_setDayRequested(false)
-			TrainService:StartTrains()
-			NPCService:StopNight()
-			-- Whoever fell in the night comes back, as long as someone held on
-			self:_reviveSurvivedNight()
-		elseif state == "Night" then
-			TrainService:StopTrains()
-			NPCService:StartNight()
-		end
+		self:_onDayNight(state, nextState)
 	end)
 
-	self._dayNight:start()
+	-- The cutscene goes straight into the night, which nothing ends: the
+	-- START NIGHT and SkipWave buttons are held all through it
+	-- (TutorialService's locks), and its stream of zombies has no last wave
+	-- to bring Day (NPCService:IsLastWave)
+	self._dayNight:start(if inCutscene() then "Night" else nil, inCutscene())
 
-	-- A wave wiped out with Day called for: the night is over. Checked against
-	-- the state, so a late signal cannot start a fade from anywhere else.
-	NPCService.WaveCleared:Connect(function()
-		if self._dayRequested and self._dayNight and self._dayNight:getState() == "Night" then
+	-- The night's last wave wiped out: the night is over, and Day comes by
+	-- itself (the user, 12-11: "after the last one day should come
+	-- automatically"). Checked against the state, so a late signal cannot
+	-- start a fade from anywhere else.
+	NPCService.WaveCleared:Connect(function(wave)
+		if NPCService:IsLastWave(wave) and self._dayNight and self._dayNight:getState() == "Night" then
 			self._dayNight:switchTo("Day")
 		end
 	end)
@@ -593,6 +757,29 @@ function GameplayService:StartGameplay()
 	PetrolService.TankDestroyed:Connect(function()
 		self:EndRun()
 	end)
+end
+
+--[=[
+	A fresh run for the tutorial, as the cutscene hands over to it on the same
+	server (CutsceneService, under the black, once the world is put back as a
+	new run's): the cutscene's cycle stopped for good, and a new one started
+	from the day, in the day's light -- the run going on from there as the
+	Tutorial place's does from its start. Its losing end, the waves' clear and
+	the tank's fall stay connected from StartGameplay.
+]=]
+function GameplayService:StartTutorialRun()
+	if self._dayNight then
+		self._dayNight:stop()
+	end
+	self._ended = false
+	self:_clearPlayAgain()
+
+	DayNightLighting.set("Day")
+	self._dayNight = DayNight.new()
+	self._dayNight:onChange(function(state, nextState)
+		self:_onDayNight(state, nextState)
+	end)
+	self._dayNight:start()
 end
 
 --[=[
@@ -613,12 +800,28 @@ function GameplayService:_watchPlayer(player: Player)
 		-- On their feet: if the zombies were only wandering, they fight again
 		self:_updateRoaming()
 
-		-- No automatic way out, and no automatic respawn: the respawn screen
-		-- decides what happens next
+		-- No automatic respawn, and no automatic way out but in the Tutorial:
+		-- the respawn screen decides what happens next
 		humanoid.Died:Connect(function()
 			-- Stood up and pinned where it fell, for the death pose to lay it
 			-- down flat and still (settleDeadBody)
 			settleDeadBody(character)
+
+			-- In the cutscene, dying is its end: the tutorial follows, on this
+			-- same server (CutsceneService) -- never a respawn screen
+			if inCutscene() then
+				self:_updateRoaming()
+				task.spawn(CutsceneService.ToTutorial, CutsceneService, player, CUTSCENE_DEATH_PAUSE)
+				return
+			end
+
+			-- In the Tutorial, dying is the way out: on to the Lobby -- the
+			-- zombies only wandering meanwhile, as with nobody alive anywhere
+			if inTutorial() then
+				self:_updateRoaming()
+				task.spawn(self._leaveTutorial, self, player, "Died", DEATH_PAUSE)
+				return
+			end
 
 			self:_showScreen(player, "Died")
 			-- Maybe the last one standing: the vote opens, and the zombies
@@ -641,23 +844,55 @@ function GameplayService:onInit()
 	-- straight back a few seconds later, whatever the screen says.
 	Players.CharacterAutoLoads = false
 
+	-- Spawned for sure: tried again SPAWN_RETRY later, SPAWN_TRIES times in
+	-- all, should a LoadCharacter throw or leave them without a character
+	local spawning: { [Player]: boolean } = {}
 	local function spawnOnJoin(player: Player)
-		if not player.Character then
-			player:LoadCharacter()
+		if spawning[player] then
+			return
 		end
+		spawning[player] = true
+		for try = 1, SPAWN_TRIES do
+			if player.Character or not player:IsDescendantOf(Players) then
+				break
+			end
+			local ok, problem = pcall(player.LoadCharacter, player)
+			if player.Character then
+				break
+			end
+			warn(
+				("[Gameplay] %s did not spawn (try %d of %d): %s"):format(
+					player.Name,
+					try,
+					SPAWN_TRIES,
+					if ok then "no character" else tostring(problem)
+				)
+			)
+			task.wait(SPAWN_RETRY)
+		end
+		spawning[player] = nil
 	end
 	Players.PlayerAdded:Connect(spawnOnJoin)
 	for _, player in Players:GetPlayers() do
 		task.spawn(spawnOnJoin, player)
 	end
+
+	-- The tutorial's run, as the cutscene hands over to it (CutsceneService
+	-- calls it, under the black, once the world is put back as it started)
+	CutsceneService:SetRunRestart(function()
+		self:StartTutorialRun()
+	end)
 end
 
 function GameplayService:onStart()
 	-- The day's lighting from the start, the lobby's too, before any cycle
-	-- runs (Day_LightingSetup, DayNightLighting)
-	DayNightLighting.set("Day")
+	-- runs (Day_LightingSetup, DayNightLighting). The cutscene's is the
+	-- night's: it has no day, and goes from the cutscene straight into the
+	-- night (StartGameplay), whose fade then finds it already in. The
+	-- cutscene plays under its own light, over it (CutsceneClient).
+	DayNightLighting.set(if inCutscene() then "Night" else "Day")
 
-	-- The Day/Night button
+	-- The START NIGHT button
 	requestSwitch:OnRequest(function(user)
 		local player = toPlayer(user)
 		if not player then
@@ -740,7 +975,12 @@ function GameplayService:onStart()
 	self:_setDifficulty(difficulty)
 	-- print("All players ready:", #players)
 	workspace:SetAttribute("WaitingTime", LobbyConfig.WaitTime)
-	 self:StartGameplay() 
+	-- In the cutscene, the night and its zombies only once the cutscene's
+	-- placeholder is over (CutsceneService)
+	if inCutscene() then
+		CutsceneService:AwaitPlaceholder()
+	end
+	self:StartGameplay()
 end
 
 

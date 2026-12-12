@@ -1,4 +1,5 @@
 local Users = shared("Data")
+local OnboardingPhase = shared("OnboardingPhase")
 
 local BombsService = {}
 
@@ -11,6 +12,11 @@ function BombsService:onStart()
 		local rawPlayer = player:getInstance()
 
 		local function giveEquippedBomb()
+			-- None while the Cutscene place's cutscene plays: the gun is all a
+			-- player carries there (CutsceneService)
+			if OnboardingPhase.isCutscene() then
+				return
+			end
 			local bombId = player:get("EquippedBomb")
 			local character = rawPlayer.Character
 			if not character then return end

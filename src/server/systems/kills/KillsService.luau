@@ -54,6 +54,16 @@ function KillsService:GetGameKills(userId: number): number
 	return self._gameKills[userId] or 0
 end
 
+--[=[
+	The player `userId`'s kills so far left out of the game's Tickets: the
+	tutorial that follows the cutscene on the same server (CutsceneService) is
+	where their game starts, as it did when the cutscene was a place of its
+	own, paying no Tickets. Their kills still count for the leaderboard.
+]=]
+function KillsService:ClearGameKills(userId: number)
+	self._gameKills[userId] = nil
+end
+
 function KillsService:onInit()
 	-- Leaving: added while their data can still be written, before it is saved
 	-- and let go

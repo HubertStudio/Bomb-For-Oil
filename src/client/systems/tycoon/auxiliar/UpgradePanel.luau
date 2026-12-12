@@ -842,6 +842,10 @@ function UpgradePanel:_stepArrow(now: number, eye: Vector3, root: Vector3?)
 		and self._affordable
 		and not self._busy
 		and not self._card:IsShown()
+		-- Not through the tutorial's steps (TutorialStep, TutorialService): its
+		-- own arrow is the one to follow then, and over the fence's sign the two
+		-- would hang one on the other
+		and LocalPlayer:GetAttribute("TutorialStep") == nil
 		and root ~= nil
 		and (root - self._base).Magnitude <= DRAW_DISTANCE
 	if not wanted then

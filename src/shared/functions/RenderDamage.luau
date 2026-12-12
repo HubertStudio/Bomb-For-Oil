@@ -1,5 +1,8 @@
 local RunService = game:GetService("RunService")
 local Profiler = shared("Profiler")
+-- The numbers rise and fade on the world's clock, slowed in slow motion. The
+-- windows a hit is matched up in keep real time.
+local worldClock = shared("worldClock")
 -- The camera to judge a zombie by: the player's own, or the Tesla Tower
 -- video's for its zombies (viewCamera)
 local viewCamera = shared("viewCamera")
@@ -146,7 +149,7 @@ local function acquireNumber()
 end
 
 local function stepNumbers()
-	local now = os.clock()
+	local now = worldClock.now()
 
 	for index = #live, 1, -1 do
 		local number = live[index]
@@ -261,7 +264,7 @@ local function RenderDamage(model: Model?, damage: number?, critical: boolean?)
 
 	number.billboard.Enabled = true
 
-	number.start = now
+	number.start = worldClock.now()
 	number.lifetime = if critical then CRIT_LIFETIME else LIFETIME
 	number.rise = if critical then CRIT_RISE else RISE
 	table.insert(live, number)

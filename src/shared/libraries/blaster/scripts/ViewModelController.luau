@@ -14,6 +14,8 @@ local Profiler = shared("Profiler")
 local isThirdPerson = shared("isThirdPerson")
 local gunSkin = shared("gunSkin")
 local FOVController = shared("FOVController")
+-- The gun in first person on the world's clock: slowed in slow motion
+local worldClock = shared("worldClock")
 local muzzleFlash = shared("muzzleFlash")
 
 local camera = Workspace.CurrentCamera
@@ -58,9 +60,17 @@ end
 function ViewModelController.new(blaster: Tool)
 	-- Despite the blaster streaming mode being set to Atomic, objects outside of workspace are not streamed.
 	-- This means we need to WaitForChild, since the blaster will be parented to the player's Backpack initially.
+	-- Waited for here, outside the debug profiler's measure (_new): a wait
+	-- inside one loses the MicroProfiler label it opened, and closing it
+	-- warns ("debug.profileEnd() - No active profile annotation"; Profiler)
 	local handle = blaster:WaitForChild("Handle")
 	local sounds = blaster:WaitForChild("Sounds")
+	return ViewModelController._new(blaster, handle, sounds)
+end
 
+-- The view model for `blaster`, its Handle and Sounds in (new): straight
+-- through, with nothing to wait on
+function ViewModelController._new(blaster: Tool, handle: BasePart, sounds: Instance)
 	local viewModelName = blaster:GetAttribute(Constants.VIEW_MODEL_ATTRIBUTE)
 	local viewModelTemplate = viewModels[viewModelName]
 
@@ -128,7 +138,14 @@ function ViewModelController.new(blaster: Tool)
 		-- Each part of the model hidden for third person, and the Transparency it
 		-- had, to give back
 		hidden = {} :: { [Instance]: number },
+		-- Each effect of the model switched off for third person (isEffect), and
+		-- whether it was on, to give back
+		hiddenEffects = {} :: { [Instance]: boolean },
+		-- Each effect of the gun in the character's hands switched off in first
+		-- person (showToolEffects), and whether it was on, to give back
+		toolEffects = {} :: { [Instance]: boolean },
 		muzzle = muzzle,
+		animator = animator,
 		animations = animations,
 		toolInstances = {},
 		connections = {},
@@ -163,19 +180,80 @@ local function isVisual(instance: Instance): boolean
 	return instance:IsA("BasePart") or instance:IsA("Decal")
 end
 
+--[=[
+	Whatever of the model draws by being on rather than by its Transparency:
+	a particle emitter, a beam or trail, a light, fire, smoke or sparkles --
+	hidden by switching it off. Hidden in third person, the model still
+	stands in front of the camera, so an effect left on there crackles and
+	glows at the same spot of the screen whatever the camera does (the user,
+	12-07: the Tesla gun's "vfx miss spot on the right of the player, that is
+	based on the camera position/zoom" -- its first-person model's coil
+	sparks and lights, always on).
+]=]
+local function isEffect(instance: Instance): boolean
+	return instance:IsA("ParticleEmitter")
+		or instance:IsA("Beam")
+		or instance:IsA("Trail")
+		or instance:IsA("Light")
+		or instance:IsA("Fire")
+		or instance:IsA("Smoke")
+		or instance:IsA("Sparkles")
+end
+
+-- `effect` switched off, with the particles it already gave out, and whether
+-- it was on
+local function switchOff(effect: Instance): boolean
+	local was = effect.Enabled
+	effect.Enabled = false
+	if effect:IsA("ParticleEmitter") then
+		effect:Clear()
+	end
+	return was
+end
+
 function ViewModelController:hideVisual(instance: Instance)
 	if self.hidden[instance] == nil and isVisual(instance) then
 		self.hidden[instance] = instance.Transparency
 		instance.Transparency = 1
+	elseif self.hiddenEffects[instance] == nil and isEffect(instance) then
+		self.hiddenEffects[instance] = switchOff(instance)
 	end
 end
 
--- Every hidden part back to the Transparency it had
+-- Every hidden part back to the Transparency it had, and every effect
+-- switched off back on if it was
 function ViewModelController:showVisuals()
 	for visual, transparency in self.hidden do
 		visual.Transparency = transparency
 	end
 	table.clear(self.hidden)
+	for effect, enabled in self.hiddenEffects do
+		effect.Enabled = enabled
+	end
+	table.clear(self.hiddenEffects)
+end
+
+--[=[
+	The gun in the character's hands with its effects (isEffect) switched off
+	in first person, where its parts are hidden and the view model's own
+	sparks and lights show in front of the camera beside where they would
+	be -- or back on, `show`, in third person and as it is put away.
+]=]
+function ViewModelController:showToolEffects(show: boolean)
+	if show then
+		for effect, enabled in self.toolEffects do
+			if effect.Parent then
+				effect.Enabled = enabled
+			end
+		end
+		table.clear(self.toolEffects)
+		return
+	end
+	for _, descendant in self.blaster:GetDescendants() do
+		if self.toolEffects[descendant] == nil and isEffect(descendant) then
+			self.toolEffects[descendant] = switchOff(descendant)
+		end
+	end
 end
 
 --[=[
@@ -198,10 +276,12 @@ function ViewModelController:setThirdPerson(thirdPerson: boolean)
 	else
 		self:showVisuals()
 	end
+	self:showToolEffects(thirdPerson)
 end
 
 -- While the model is out: anything added in third person is hidden with the
--- rest, and anything taken out gets its Transparency back and is let go of
+-- rest, and anything taken out gets its Transparency back (or is switched
+-- back on) and is let go of
 function ViewModelController:watchModel()
 	table.insert(
 		self.connections,
@@ -220,11 +300,21 @@ function ViewModelController:watchModel()
 				self.hidden[descendant] = nil
 				descendant.Transparency = transparency
 			end
+			local enabled = self.hiddenEffects[descendant]
+			if enabled ~= nil then
+				self.hiddenEffects[descendant] = nil
+				descendant.Enabled = enabled
+			end
 		end)
 	)
 end
 
 function ViewModelController:update(deltaTime: number)
+	-- The world's time, slowed in slow motion: the sway, the bob and the gun
+	-- coming up to the eye with it -- and its animations
+	deltaTime *= worldClock.scale()
+	worldClock.slowTracks(self.animator)
+
 	-- First person shows the view model and hides the gun in the character's
 	-- hands; third person the other way round
 	local thirdPerson = isThirdPerson()
@@ -376,7 +466,7 @@ function ViewModelController:releaseZoom()
 	local value = zoom.Value
 	local easing
 	easing = RunService.RenderStepped:Connect(function(deltaTime: number)
-		value.Value += (1 - value.Value) * (1 - math.exp(-deltaTime * Constants.ADS_SPEED))
+		value.Value += (1 - value.Value) * (1 - math.exp(-deltaTime * worldClock.scale() * Constants.ADS_SPEED))
 		if math.abs(1 - value.Value) < 0.001 then
 			easing:Disconnect()
 			zoom:Destroy()
@@ -432,6 +522,8 @@ function ViewModelController:stopHidingToolInstances()
 		end
 	end
 	table.clear(self.toolInstances)
+	-- Its sparks and lights back on too, if first person had them off
+	self:showToolEffects(true)
 	disconnectAndClear(self.connections)
 end
 
@@ -552,5 +644,12 @@ function ViewModelController:destroy()
 	self:disable()
 	self.model:Destroy()
 end
+
+-- Its part in taking the gun out, for the debug profiler
+ViewModelController.enable = Profiler.wrapInner("Blaster.Equip > view model", ViewModelController.enable)
+
+-- Its part in setting the gun up, for the debug profiler: what runs straight
+-- through, not the wait for the gun's parts before it (new)
+ViewModelController._new = Profiler.wrapInner("Blaster.New > view model", ViewModelController._new)
 
 return ViewModelController

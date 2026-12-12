@@ -1,11 +1,13 @@
 --!nonstrict
 
 --[=[
-	The tier V gun bullets that just went into the zombies, so a zombie one
+	The tier II+ gun bullets that just went into the zombies, so a zombie one
 	kills is blown up the way a mortar shell blows one up (RenderDestroy's
 	"Blasted" death) -- but thrown along the bullet's path, away from whoever
-	fired it, rather than straight away from where a blast went off. Client
-	side, drawing only. The boss dies its own way whatever kills it
+	fired it, rather than straight away from where a blast went off. Each tier
+	throws it higher than the last (LAUNCH_BY_TIER, the user 12-06: "tier 3
+	even higher, tier 4 even higher..."); a tier I gun's kill dies as before.
+	Client side, drawing only. The boss dies its own way whatever kills it
 	(BaseRenderer's DeathStyle).
 
 	Nothing here knows which bullet killed which zombie: the server does not
@@ -23,13 +25,22 @@
 
 local reticleShapes = shared("reticleShapes")
 
--- The gun tier whose kills throw (the user, 11-21: "when you kill them with
--- tier 5 guns"). A gun's tier is in its name (reticleShapes.tierOf).
-local TIER = 5
-
--- How hard a bullet throws what it kills, 0 to 1, as for a blast: 1 is a
--- shell landing at its feet, 0.35 one at the edge of its reach (RecentBlasts)
-local POWER = 0.7
+-- How a gun's kill throws the zombie, by the gun's tier (in its name,
+-- reticleShapes.tierOf). A tier missing here (tier I, the Tesla gun) does not
+-- throw. TUNE HERE.
+-- - power, 0 to 1, as for a blast: how hard it is thrown out and how fast it
+--   spins. 1 is a mortar shell landing at its feet, 0.35 one at the edge of
+--   its reach (RecentBlasts).
+-- - lift: its height times the mortar's at that power. A mortar throws one
+--   5.5 + 5.5 * power studs up (RenderDestroy's BLAST_HEIGHT_*), so about
+--   9, 16, 24 and 33 studs below. Over ~50 studs it no longer lands within
+--   RenderDestroy's BLAST_MAX_FLIGHT (2.5 s).
+local LAUNCH_BY_TIER = {
+	[2] = { power = 0.7, lift = 1 }, -- a mortar kill
+	[3] = { power = 0.8, lift = 1.6 },
+	[4] = { power = 0.9, lift = 2.3 },
+	[5] = { power = 1, lift = 3 },
+}
 
 -- How far off the bullet's line it is thrown, either way, at most. A blast
 -- scatters a crowd 25° either way (RenderDestroy's BLAST_SPREAD), which would
@@ -63,10 +74,10 @@ local RecentShots = {}
 
 RecentShots.SPREAD = SPREAD
 
--- [npc id] = { heading, at }: this client's own hits
+-- [npc id] = { heading, launch, at }: this client's own hits
 local hits = {}
 
--- { from, to, heading, at }: other players' bullets, newest last
+-- { from, to, heading, launch, at }: other players' bullets, newest last
 local rays = {}
 
 -- { position, death, at }: deaths no bullet accounted for yet
@@ -100,9 +111,10 @@ end
 	up instead; already under way as a knockback, that knockback is at least
 	turned along the bullet's path.
 ]=]
-local function claim(death, away: Vector3)
+local function claim(death, away: Vector3, launch)
 	death.away = away
-	death.power = POWER
+	death.power = launch.power
+	death.lift = launch.lift
 	death.spread = SPREAD
 	death.blast = true
 	if not death.started then
@@ -116,21 +128,28 @@ local function claim(death, away: Vector3)
 	end
 end
 
---[=[
-	Whether a kill by `gun` throws the zombie: a tier V gun's does. The Tesla
-	gun, named otherwise, has no tier.
-]=]
-function RecentShots.Throws(gun: Instance?): boolean
-	return reticleShapes.tierOf(gun) == TIER
+-- How a kill by `gun` throws the zombie (LAUNCH_BY_TIER), or nil
+local function launchOf(gun: Instance?)
+	local tier = reticleShapes.tierOf(gun)
+	return if tier then LAUNCH_BY_TIER[tier] else nil
 end
 
 --[=[
-	One of this client's own bullets going into the zombie `npcId`, heading
-	`heading` -- the shot's ray, any length.
+	Whether a kill by `gun` throws the zombie: a tier II to V gun's does. The
+	Tesla gun, named otherwise, has no tier.
 ]=]
-function RecentShots.Hit(npcId: number, heading: Vector3)
+function RecentShots.Throws(gun: Instance?): boolean
+	return launchOf(gun) ~= nil
+end
+
+--[=[
+	One of this client's own bullets, fired by `gun`, going into the zombie
+	`npcId`, heading `heading` -- the shot's ray, any length.
+]=]
+function RecentShots.Hit(npcId: number, heading: Vector3, gun: Instance?)
 	local away = flatUnit(heading)
-	if not away then
+	local launch = launchOf(gun)
+	if not away or not launch then
 		return
 	end
 
@@ -142,17 +161,18 @@ function RecentShots.Hit(npcId: number, heading: Vector3)
 		end
 	end
 
-	hits[npcId] = { heading = away, at = now }
+	hits[npcId] = { heading = away, launch = launch, at = now }
 end
 
 --[=[
-	Another player's bullet, flown from `from` -- their eye, where the server
-	cast it from -- to `to`, where it stopped. It went through anything in
-	between: whatever dies on that line is its.
+	Another player's bullet, fired by `gun`, flown from `from` -- their eye,
+	where the server cast it from -- to `to`, where it stopped. It went through
+	anything in between: whatever dies on that line is its.
 ]=]
-function RecentShots.Ray(from: Vector3, to: Vector3)
+function RecentShots.Ray(from: Vector3, to: Vector3, gun: Instance?)
 	local heading = flatUnit(to - from)
-	if not heading then
+	local launch = launchOf(gun)
+	if not heading or not launch then
 		return
 	end
 
@@ -160,7 +180,7 @@ function RecentShots.Ray(from: Vector3, to: Vector3)
 	while rays[1] and now - rays[1].at > MEMORY do
 		table.remove(rays, 1)
 	end
-	table.insert(rays, { from = from, to = to, heading = heading, at = now })
+	table.insert(rays, { from = from, to = to, heading = heading, launch = launch, at = now })
 
 	-- The deaths it caused that got here before it did
 	for index = #waiting, 1, -1 do
@@ -169,7 +189,7 @@ function RecentShots.Ray(from: Vector3, to: Vector3)
 			table.remove(waiting, index)
 		elseif onLine(entry.position, from, to) then
 			table.remove(waiting, index)
-			claim(entry.death, heading)
+			claim(entry.death, heading, launch)
 		end
 	end
 end
@@ -189,19 +209,19 @@ function RecentShots.Watch(position: Vector3, death)
 end
 
 --[=[
-	The tier V bullet that just went into a zombie dying at `position` --
+	The tier II+ bullet that just went into a zombie dying at `position` --
 	`npcId`, when known -- if any: which way across the ground it is thrown,
-	along the bullet's path, and how hard, 0 to 1. Nil when no bullet accounts
-	for the death.
+	along the bullet's path, how hard, 0 to 1, and how much higher than a
+	mortar throws it (lift). Nil when no bullet accounts for the death.
 ]=]
-function RecentShots.Near(npcId: number?, position: Vector3): (Vector3?, number)
+function RecentShots.Near(npcId: number?, position: Vector3): (Vector3?, number, number)
 	local now = os.clock()
 
 	local hit = npcId and hits[npcId]
 	if hit then
 		hits[npcId] = nil
 		if now - hit.at <= OWN_MEMORY then
-			return hit.heading, POWER
+			return hit.heading, hit.launch.power, hit.launch.lift
 		end
 	end
 
@@ -213,11 +233,11 @@ function RecentShots.Near(npcId: number?, position: Vector3): (Vector3?, number)
 			break
 		end
 		if onLine(position, ray.from, ray.to) then
-			return ray.heading, POWER
+			return ray.heading, ray.launch.power, ray.launch.lift
 		end
 	end
 
-	return nil, 0
+	return nil, 0, 1
 end
 
 return RecentShots

@@ -47,7 +47,28 @@ local GET_READING_TIME = function(text: string): number
 	return readingTimeMinutes * 60
 end
 
-local NotificationController = {}
+local NotificationController = {
+	-- Only errors shown, everything else dropped (SetErrorsOnly)
+	_errorsOnly = false,
+	-- While set, nothing is shown and nothing sounds -- not kept for later,
+	-- just let go (Hold)
+	_held = false,
+}
+
+--[=[
+	Holds every message back, or lets them through again: while held, notify
+	shows nothing and the error sound is not played -- and the helpers that
+	sound one of their own (notifyAlert, notifyAchievement) are told it was
+	not shown, so play none. What comes meanwhile is dropped, not kept for
+	later. For the Cutscene place's cutscene (CutsceneController).
+]=]
+function NotificationController:Hold(held: boolean)
+	self._held = held
+end
+
+function NotificationController:IsHeld(): boolean
+	return self._held
+end
 
 -- The error sound, made the first time it is asked for
 local function getErrorSound(): Sound?
@@ -70,6 +91,9 @@ local function getErrorSound(): Sound?
 end
 
 function NotificationController:playErrorSound()
+	if self._held then
+		return
+	end
 	local sound = getErrorSound()
 	if sound then
 		sound.TimePosition = 0
@@ -78,14 +102,32 @@ function NotificationController:playErrorSound()
 end
 
 --[=[
+	Only errors from now on, everything else dropped -- the alerts, the
+	confirmations, the achievements, and their sounds with them -- or every
+	message again. For the tutorial, which puts the rest of the HUD away
+	(TutorialController) but must still say why something is refused.
+]=]
+function NotificationController:SetErrorsOnly(only: boolean)
+	self._errorsOnly = only
+end
+
+--[=[
 	Shows `message` for `decayTime` seconds (long enough to read it, by
 	default), drawn as `kind`: "error", "alert", "info", "achievement" or
-	"boss" ("info" by default).
+	"boss" ("info" by default). Whether it was shown: not while only errors
+	are (SetErrorsOnly) and it is not one, and never while held (Hold).
 ]=]
-function NotificationController:notify(message: string, decayTime: number?, kind: string?)
+function NotificationController:notify(message: string, decayTime: number?, kind: string?): boolean
+	if self._held then
+		return false
+	end
+	if self._errorsOnly and kind ~= "error" then
+		return false
+	end
+
 	local hud = GameHud.get()
 	if not hud or not hud.Toasts then
-		return
+		return false
 	end
 
 	if decayTime == nil then
@@ -93,6 +135,7 @@ function NotificationController:notify(message: string, decayTime: number?, kind
 	end
 
 	hud.Toasts.push(kind or "info", message, decayTime)
+	return true
 end
 
 function NotificationController:onStart()

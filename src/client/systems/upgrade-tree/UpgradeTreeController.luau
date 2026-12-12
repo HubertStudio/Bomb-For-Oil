@@ -197,6 +197,10 @@ end
 	character standing on it has its root. Walked off it, the tree closes.
 ]=]
 local CALCULATOR_HEADROOM = 8
+-- On the calculator, on this client: the box its zone fills, for the
+-- tutorial to show it by (tutorialZone, TutorialController)
+local ZONE_CFRAME_ATTRIBUTE = "TreeZoneCFrame"
+local ZONE_SIZE_ATTRIBUTE = "TreeZoneSize"
 
 -- The tree opening, and how soon it may sound again. Closing it is silent, and
 -- so is hovering its buttons: no select in the tree.
@@ -220,13 +224,13 @@ local FLICK_DAMPING = 1
 local FLICK_FREQUENCY = 0.35
 
 --[=[
-	The zone over the calculator `model` (CALCULATOR_HEADROOM): the box its
-	parts fill -- level, turned as the model is about the vertical, so a
-	model whose pivot leans still gets an upright zone -- from its foot up to
-	that far over its top. Nil while none of its parts is here: the place
-	streams them in after the model itself (StreamingEnabled).
+	The box of the zone over the calculator `model` (CALCULATOR_HEADROOM):
+	the box its parts fill -- level, turned as the model is about the
+	vertical, so a model whose pivot leans still gets an upright zone -- from
+	its foot up to that far over its top. Nil while none of its parts is
+	here: the place streams them in after the model itself (StreamingEnabled).
 ]=]
-local function calculatorZone(model: Instance)
+local function calculatorBox(model: Instance): (CFrame?, Vector3?)
 	local parts = {}
 	if model:IsA("BasePart") then
 		table.insert(parts, model)
@@ -264,11 +268,7 @@ local function calculatorZone(model: Instance)
 	end
 
 	local middle = Vector3.new((lowX + highX) / 2, (lowY + highY) / 2 + CALCULATOR_HEADROOM / 2, (lowZ + highZ) / 2)
-	return QuickZone.Zone.new({
-		cframe = level * CFrame.new(middle),
-		size = Vector3.new(highX - lowX, highY - lowY + CALCULATOR_HEADROOM, highZ - lowZ),
-		shape = "Block",
-	})
+	return level * CFrame.new(middle), Vector3.new(highX - lowX, highY - lowY + CALCULATOR_HEADROOM, highZ - lowZ)
 end
 
 local UpgradeTreeController = {
@@ -361,8 +361,12 @@ function UpgradeTreeController:onInit()
 				zone:destroy()
 				zone = nil
 			end
-			zone = calculatorZone(model)
-			if zone then
+			local cframe, size = calculatorBox(model)
+			-- Where it is, for the tutorial to show it by (nil with none)
+			model:SetAttribute(ZONE_CFRAME_ATTRIBUTE, cframe)
+			model:SetAttribute(ZONE_SIZE_ATTRIBUTE, size)
+			if cframe and size then
+				zone = QuickZone.Zone.new({ cframe = cframe, size = size, shape = "Block" })
 				observer:attach(zone)
 			end
 		end
@@ -389,6 +393,8 @@ function UpgradeTreeController:onInit()
 				zone:destroy()
 				zone = nil
 			end
+			model:SetAttribute(ZONE_CFRAME_ATTRIBUTE, nil)
+			model:SetAttribute(ZONE_SIZE_ATTRIBUTE, nil)
 		end)
 
 		return function()
@@ -489,6 +495,14 @@ function UpgradeTreeController:_watchTreeClose()
 		local screen = messages and messages:FindFirstAncestorWhichIsA("ScreenGui")
 		if screen then
 			keep[screen] = true
+		end
+		-- And the tutorial's panel, on a screen of its own over the tree
+		-- (TutorialPanel, DisplayOrder 1000): the step still said while the
+		-- tree is up -- buying Gun Tier 2 there (the user, 11-22)
+		local tutorial = UIController:GetUI("Tutorial")
+		local tutorialScreen = tutorial and tutorial:FindFirstAncestorWhichIsA("ScreenGui")
+		if tutorialScreen then
+			keep[tutorialScreen] = true
 		end
 		UIController:HideScreens(SCREENS_OWNER, keep)
 	end

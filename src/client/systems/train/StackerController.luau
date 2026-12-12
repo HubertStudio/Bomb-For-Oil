@@ -75,6 +75,15 @@ local FALLBACK_WAIT = 8
 -- studs") -- a ProximityAdder on the model, over whatever it has already
 local REACH_ADDED = 5
 
+-- On the workspace while the tutorial holds the stacker back (TutorialService):
+-- no Stack prompt then, its barrels going straight onto the train (the user,
+-- 12-02: "no more stack barrels on tutorial")
+local STACK_LOCK_ATTRIBUTE = "TutorialLockStack"
+
+local function stackHeld(): boolean
+	return workspace:GetAttribute(STACK_LOCK_ATTRIBUTE) == true
+end
+
 -- The SELL board: what its part is called, the tag put on the stacker on
 -- this client for its panel to find it by, and what it says
 local SELL_PANEL_NAME = "SellPanel"
@@ -452,6 +461,9 @@ end
 
 -- The prompt pressed: the barrels in hand onto it -- there is always room
 function StackerController:_stack()
+	if stackHeld() then
+		return
+	end
 	if LocalPlayer:GetAttribute("Barrel") ~= true then
 		notifyError("You have no barrel to stack! Fill one at the tank.")
 		return
@@ -646,10 +658,18 @@ function StackerController:_build(stacker: Model)
 		prompt.ObjectText = "Stacker"
 		prompt.RequiresLineOfSight = false
 		prompt.MaxActivationDistance = shared("PromptConfig").MaxDistance
+		-- Not through the tutorial (stackHeld)
+		prompt.Enabled = not stackHeld()
 		-- Used with a barrel in hand, which otherwise rules out every prompt
 		prompt:SetAttribute("UsableWithBarrel", true)
 		-- Looked at and away from with a whoosh (PromptHighlightController)
 		prompt:SetAttribute("ProximitySounds", true)
+		-- Pressed by the click itself, no hold, as the tank's Fill Barrel and
+		-- the train's Sell are (PromptHighlightController's PressOnClick; the
+		-- user, 12-08: "make stack barrel pressing mechanic the same way as for
+		-- sell or fill barrel (1 click to interact, and hold if you have an
+		-- item equiped)"): a tool in hand keeps the hold, and is put away first
+		prompt:SetAttribute("PressOnClick", true)
 		-- Looked at anywhere on it, whichever of its parts the look ray meets
 		-- (PromptHighlightController's HitTarget)
 		local hitTarget = Instance.new("ObjectValue")
@@ -683,6 +703,14 @@ function StackerController:onStart()
 	Observers.observeAttribute(workspace, "StackedBarrels", function()
 		self:_sync()
 		return function() end
+	end)
+
+	-- Its prompt back once the tutorial lets go of the stacker
+	workspace:GetAttributeChangedSignal(STACK_LOCK_ATTRIBUTE):Connect(function()
+		local prompt = self._prompt
+		if prompt and prompt.Parent then
+			prompt.Enabled = not stackHeld()
+		end
 	end)
 
 	-- The station streamed in after the stacker was set up: set up again, so

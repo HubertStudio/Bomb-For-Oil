@@ -11,6 +11,9 @@ local NotificationController = shared("NotificationController")
 local SoundController = shared("SoundController")
 
 return function(message: string)
-	NotificationController:notify(message, nil, "achievement")
+	-- Not shown (NotificationController:SetErrorsOnly): not heard either
+	if not NotificationController:notify(message, nil, "achievement") then
+		return
+	end
 	SoundController:Play("Achievement", nil, { gap = 0.5 })
 end

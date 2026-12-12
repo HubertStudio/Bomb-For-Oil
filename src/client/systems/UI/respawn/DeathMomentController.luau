@@ -20,7 +20,10 @@
 
 	Starts on this player's humanoid dying, and on the server's word that they
 	died (RespawnController), whichever comes first; once a life. All of it is
-	put back when the next life starts.
+	put back when the next life starts. Not in the Cutscene place's cutscene
+	(OnboardingPhase), where dying is the cutscene's end: the screen just goes
+	black there (SpawnIntroController; the user, 12-08: "i dont want the
+	tutorial death effect, i just want t black screen").
 
 	The oil tank falling has a moment of its own, the same way, for everyone in
 	the server, dead or alive (the user, 12-04: "look at the player dead thing
@@ -54,6 +57,7 @@ local TweenService = game:GetService("TweenService")
 
 local FpsCamera = shared("FpsCamera")
 local HurtVignette = shared("HurtVignette")
+local OnboardingPhase = shared("OnboardingPhase")
 local SoundController = shared("SoundController")
 local UiBuild = shared("UiBuild")
 local UiDraw = shared("UiDraw")
@@ -619,10 +623,14 @@ end
 
 --[=[
 	This player's `character` died: the moment starts, unless it already has
-	for this character.
+	for this character -- or this is the cutscene's death, which is only
+	black (SpawnIntroController).
 ]=]
 function DeathMomentController:Begin(character: Model?)
 	if not character or character ~= LocalPlayer.Character or self._character == character then
+		return
+	end
+	if OnboardingPhase.isCutscene() then
 		return
 	end
 	self._character = character

@@ -111,6 +111,10 @@ function State:update(_, _, _, dt: number)
 	local isVenomous = npcData.kind == EnemyCombatConfig.Types.Venomous
 	local bomberLike = isBomber or isVenomous
 	local isTankType = npcData.kind == EnemyCombatConfig.Types.Tank
+	-- The cutscene's zombies (NPCService, customData.cutscene) are all here for
+	-- the player -- a Tank and a bomber too, which elsewhere are only ever here
+	-- for a building (Chase)
+	local forPlayer = npcData.cutscene == true
 
 	-- How far this one reaches
 	local reach = npcData.range + RANGE_MARGIN
@@ -149,7 +153,7 @@ function State:update(_, _, _, dt: number)
 	-- Otherwise a bomber is only ever here for a building. Whatever it came for
 	-- has gone, so it has nothing to do here -- and it must not fall through to
 	-- hitting whoever happens to be standing next to it.
-	if not defence and bomberLike and not bomberOnPlayer then
+	if not defence and bomberLike and not bomberOnPlayer and not forPlayer then
 		npcSystem:RequestStateChange(entity, "Chase")
 		return
 	end
@@ -157,7 +161,7 @@ function State:update(_, _, _, dt: number)
 	-- Nor does a Tank stay here once its building is gone: players do not exist
 	-- to it, so it goes straight back to walking to the next one rather than
 	-- hitting whoever is standing next to it
-	if not defence and isTankType then
+	if not defence and isTankType and not forPlayer then
 		npcSystem:RequestStateChange(entity, "Chase")
 		return
 	end

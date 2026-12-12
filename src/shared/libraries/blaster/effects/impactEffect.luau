@@ -1,6 +1,8 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
+-- Gone after half a second of the world's: longer in slow motion
+local worldClock = shared("worldClock")
 local zombieHitEffect = shared("zombieHitEffect")
 
 local blasterObjects = ReplicatedStorage.Assets.Blaster.Objects
@@ -21,7 +23,7 @@ local function impactEffect(position: Vector3, normal: Vector3, isCharacter: boo
 	--impact.SparkEmitter:Emit(10)
 	--impact.CircleEmitter:Emit(2)
 
-	task.delay(0.5, function()
+	worldClock.delay(0.5, function()
 		impact:Destroy()
 	end)
 end

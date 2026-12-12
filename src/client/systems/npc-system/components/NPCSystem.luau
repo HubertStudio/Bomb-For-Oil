@@ -19,6 +19,10 @@ local EnemyTypes = reverseMap(shared("EnemyTypes"))
 local withMob = shared("withMob")
 local BaseRenderer = shared("BaseRenderer")
 local zombieSounds = shared("zombieSounds")
+local worldClock = shared("worldClock")
+-- The Cutscene place's lift: its first zombies, out before its cutscene ends,
+-- kept up out of its shots with the props until they come down (_BuildModel)
+local propLift = shared("propLift")
 
 -- Workspace folder the rendered NPC models are parented into
 local MOB_FOLDER_NAME = "Zombies"
@@ -146,15 +150,41 @@ local REQUIRED_REMOTES = {
 	NetworkRemotes.FullPositionSync,
 }
 
+-- How long the remotes can take to come before it is said (waitQuietly), in
+-- seconds -- not Roblox's five. In a Studio playtest the server's systems can
+-- start well after the client's: on 12-07 the wait passed five seconds while
+-- Studio loaded its plugins into the test server, and that is no fault.
+local REMOTES_WARN_AFTER = 30
+
+-- `parent`'s child `name`, waited for as long as it takes but quietly: the
+-- timeout keeps Roblox's "Infinite yield possible" out of the output, and a
+-- warning of its own says so once if it has not come in REMOTES_WARN_AFTER
+local function waitQuietly(parent: Instance, name: string): Instance
+	local child = parent:FindFirstChild(name)
+	local warned = false
+	while not child do
+		child = parent:WaitForChild(name, REMOTES_WARN_AFTER)
+		if not child and not warned then
+			warned = true
+			warn(
+				("NPCSystem: no %s in %s after %d seconds -- has NPCService started on the server? Still waiting")
+					:format(name, parent:GetFullName(), REMOTES_WARN_AFTER)
+			)
+		end
+	end
+	return child
+end
+
 function NPCSystem:_GetRemotes(): { [string]: RemoteEvent | UnreliableRemoteEvent }
 	-- The server builds this folder in NetworkSync:_InitializeRemotes, which the
 	-- client cannot win a race against -- NPCService waits a second before Init.
-	-- Wait for the folder and each remote instead of assuming they replicated.
-	local remotesFolder = ReplicatedStorage:WaitForChild(NETWORK_SYNC_REMOTE_FOLDER_NAME)
+	-- Wait for the folder and each remote instead of assuming they replicated,
+	-- quietly (waitQuietly).
+	local remotesFolder = waitQuietly(ReplicatedStorage, NETWORK_SYNC_REMOTE_FOLDER_NAME)
 	local remoteHashmap = {}
 
 	for _, remoteName in REQUIRED_REMOTES do
-		remoteHashmap[remoteName] = remotesFolder:WaitForChild(remoteName)
+		remoteHashmap[remoteName] = waitQuietly(remotesFolder, remoteName)
 	end
 
 	return remoteHashmap
@@ -192,9 +222,15 @@ function NPCSystem:_CreateNPC(
 	newPosition: Vector3,
 	fireRate: number?,
 	maxHealth: number?,
-	spawnYaw: number?
+	spawnYaw: number?,
+	scale: number?,
+	standing: boolean?
 )
 	local entity = {
+		-- How many times bigger than its rig to draw it: mini bosses and bosses
+		-- (server NPCService, 12-06). Nil draws it at the rig's own size.
+		scale = scale,
+
 		targetPosition = newPosition,
 		prevPosition = newPosition,
 		interpStart = os.clock(),
@@ -216,6 +252,10 @@ function NPCSystem:_CreateNPC(
 		-- renderer holds it while the NPC rises out of the ground. Nil for
 		-- NPCs that arrive by the initial sync rather than a spawn.
 		spawnYaw = spawnYaw,
+
+		-- Already out of the ground when it spawned (the Cutscene place's
+		-- start): built standing, with no rise and no emerge
+		standing = standing == true,
 
 		-- What the Informator shows. The name is the enemy's own -- the
 		-- model it was built from -- and health starts full at the max the
@@ -315,6 +355,13 @@ function NPCSystem:_BuildModel(item)
 		-- belongs to an NPC. Cheaper and less brittle than checking the model's
 		-- parent folder.
 		CollectionService:AddTag(renderInstance, NPC_TAG)
+
+		-- Bigger before the renderer measures it, so its ground offset, joints
+		-- and hit boxes all come out at the new size
+		local scale = entity.scale
+		if type(scale) == "number" and scale > 0 and math.abs(scale - 1) > 1e-3 then
+			renderInstance:ScaleTo(renderInstance:GetScale() * scale)
+		end
 		local clonedAt = if PROFILING then os.clock() else 0
 
 		local renderController = RendererClass.new(renderInstance)
@@ -323,6 +370,10 @@ function NPCSystem:_BuildModel(item)
 
 		if renderController.OnSpawn then
 			renderController:OnSpawn(item.spawnPosition, entity)
+		end
+		-- Already out: its rise counted as done before it starts
+		if entity.standing then
+			renderController.spawnStart = false
 		end
 
 		-- Anything the server said about it while the model was waiting
@@ -337,9 +388,23 @@ function NPCSystem:_BuildModel(item)
 		-- Buried, where its spawn rise starts -- and where the zombie is now,
 		-- not where it spawned: it may have moved on while it waited -- so it
 		-- never shows a frame standing before climbing out
-		renderInstance:PivotTo(if renderController.SpawnCFrame
-			then renderController:SpawnCFrame(entity.position)
-			else CFrame.new(entity.position))
+		--
+		-- One already out stands on the ground there instead, facing the way the
+		-- server spawned it -- lifted, while the Cutscene place's props are lifted
+		-- out of its cutscene's shots (propLift): out before it ends, it is kept up
+		-- there with them, not posed, until they come down (_moveLifted)
+		if entity.standing then
+			local lift = propLift.offset
+			if lift ~= Vector3.zero then
+				entity.lift = lift
+			end
+			renderInstance:PivotTo(CFrame.new(entity.position + lift)
+				* CFrame.Angles(0, (entity.spawnYaw or 0) + (renderController.yawOffset or 0), 0))
+		else
+			renderInstance:PivotTo(if renderController.SpawnCFrame
+				then renderController:SpawnCFrame(entity.position)
+				else CFrame.new(entity.position))
+		end
 		renderInstance.Parent = self:_GetDir()
 
 		if PROFILING then
@@ -349,6 +414,31 @@ function NPCSystem:_BuildModel(item)
 			Profiler.addInner("NPC.Spawn > into the world", parentedAt - readyAt)
 		end
 	end)
+end
+
+--[=[
+	The Cutscene place's props moved by `delta` (propLift): every zombie lifted
+	with them (_BuildModel) moved the same. Back down, each is let go of the
+	lift and posed the next frame, on the ground at the spawn.
+]=]
+function NPCSystem:_moveLifted(delta: Vector3)
+	local offset = propLift.offset
+	for _, entity in self.entities do
+		if not entity.lift then
+			continue
+		end
+		local model = entity.model
+		if model and model.Parent then
+			model:PivotTo(model:GetPivot() + delta)
+		end
+		if offset == Vector3.zero then
+			entity.lift = nil
+			-- Due at once (_Update), its first pose covering the slowest interval
+			entity.lodAccum = POSE_HIDDEN_INTERVAL * POSE_SCALE_MAX
+		else
+			entity.lift = offset
+		end
+	end
 end
 
 function NPCSystem:_InitializeRemotes()
@@ -361,11 +451,16 @@ function NPCSystem:_InitializeRemotes()
 			newPosition: Vector3,
 			fireRate: number?,
 			maxHealth: number?,
-			spawnYaw: number?
+			spawnYaw: number?,
+			scale: number?,
+			standing: boolean?
 		)
-			self:_CreateNPC(hashId, npcType, renderIndex, newPosition, fireRate, maxHealth, spawnYaw)
-			-- Spawned now, not one already out there that a late joiner is told about
-			zombieSounds.spawned(self.entities[hashId])
+			self:_CreateNPC(hashId, npcType, renderIndex, newPosition, fireRate, maxHealth, spawnYaw, scale, standing)
+			-- Spawned now, not one already out there that a late joiner is told
+			-- about -- and climbing out, not already standing
+			if not standing then
+				zombieSounds.spawned(self.entities[hashId])
+			end
 		end
 	)
 
@@ -696,8 +791,10 @@ function NPCSystem:_Update(dt: number)
 		entity.position = entity.prevPosition:Lerp(targetPos, alpha)
 		local newPos = entity.position
 
-		-- Its model still waiting in the spawn queue: only the position moves on
-		if not entity.render or not entity.render.OnMove then
+		-- Its model still waiting in the spawn queue: only the position moves on.
+		-- The same while it is lifted out of the cutscene's shots (_BuildModel):
+		-- left as it was built until it comes down
+		if not entity.render or not entity.render.OnMove or entity.lift then
 			continue
 		end
 
@@ -794,7 +891,11 @@ function NPCSystem:_Update(dt: number)
 
 		local newPos = entity.position
 		local moveStart = if PROFILING then os.clock() else 0
-		local part, cframe = entity.render:OnMove(entity.lastPosedPosition, newPos, entity.lodAccum, entity)
+		-- The time since its last pose as the world has it: less of it in slow
+		-- motion (worldClock), so it walks, swings and flinches slowed -- what
+		-- it is drawn following, the server's point, is slowed there already
+		local worldTime = entity.lodAccum * worldClock.scale()
+		local part, cframe = entity.render:OnMove(entity.lastPosedPosition, newPos, worldTime, entity)
 		if PROFILING then
 			local kind = entity.name or "?"
 			moveTime[kind] = (moveTime[kind] or 0) + (os.clock() - moveStart)
@@ -907,6 +1008,11 @@ function NPCSystem:Start()
 	self._buildConnection = RunService.Heartbeat:Connect(Profiler.wrap("NPC.Spawn", function()
 		self:_BuildQueued()
 	end))
+	-- The Cutscene place's first zombies, lifted out of its shots, brought down
+	-- with its props (_moveLifted)
+	self._liftConnection = propLift.changed:Connect(function(delta: Vector3)
+		self:_moveLifted(delta)
+	end)
 
 	self.remotes[NetworkRemotes.RequestInitialSync]:FireServer()
 end
@@ -919,6 +1025,10 @@ function NPCSystem:Stop()
 	if self._buildConnection then
 		self._buildConnection:Disconnect()
 		self._buildConnection = nil
+	end
+	if self._liftConnection then
+		self._liftConnection:Disconnect()
+		self._liftConnection = nil
 	end
 end
 

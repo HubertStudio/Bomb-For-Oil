@@ -18,6 +18,13 @@ local ignorePlayerCollisions = shared("ignorePlayerCollisions")
 local BarracksViewController = shared("BarracksViewController")
 local GameHud = shared("GameHud")
 
+-- On the workspace while the Tutorial holds the defence map back, till its
+-- last step is over (TutorialService): no Manage Defences prompt meanwhile
+local MAP_LOCK_ATTRIBUTE = "TutorialLockMap"
+
+local function mapLocked(): boolean
+	return workspace:GetAttribute(MAP_LOCK_ATTRIBUTE) == true
+end
 
 
 local BarracksController = {
@@ -90,6 +97,8 @@ function BarracksController:_refreshStatsPrompt()
 	prompt.ObjectText = "Barracks"
 	prompt.RequiresLineOfSight = false
 	PromptSetup.apply(prompt)
+	-- Not offered at all while the tutorial holds the map back
+	prompt.Enabled = not mapLocked()
 	prompt.Triggered:Connect(function()
 		BarracksViewController:Open()
 	end)
@@ -131,8 +140,13 @@ function BarracksController:onStart()
 	local barracksButton = hud and hud.BarracksButton
 	if barracksButton then
 		barracksButton.onPress(function()
+			-- The Cutscene place's analytics: the Grid 2D button pressed
+			shared("FunnelClient").track("Button", "Grid2D")
 			BarracksViewController:Open()
 		end)
+		-- Out of sight while the tutorial holds the map back, as the prompt is
+		-- (MAP_LOCK_ATTRIBUTE): the button's own doing since it stands by the
+		-- hotbar, shown and hidden with it (GameHud.buildGridSlot, 12-09)
 	else
 		warn("BarracksController: the HUD has no barracks button")
 	end
@@ -161,9 +175,34 @@ function BarracksController:onStart()
 	end)
 
 	increaseBarrackModel:On(function(level)
+		local down = level < self._level
 		self._level = level
-		self:IncreaseBarrack()
+
+		-- Down: the barracks the Cutscene place's cutscene showed at the top
+		-- put back at their own level for the tutorial, under the switch's
+		-- black (BarracksService:ShowLevel) -- the new one straight in, no
+		-- level-up played
+		if down then
+			if self._serverModel then
+				if self._model then
+					self._model:Destroy()
+					self._model = nil
+				end
+				self:_spawnBarrackModel()
+			end
+		else
+			self:IncreaseBarrack()
+		end
 		self:_refreshStatsPrompt()
+	end)
+
+	-- The map let go once the tutorial is over (MAP_LOCK_ATTRIBUTE)
+	workspace:GetAttributeChangedSignal(MAP_LOCK_ATTRIBUTE):Connect(function()
+		local prompt = self._statsPrompt
+		if prompt then
+			prompt.Enabled = not mapLocked()
+		end
+		-- (the Grid button follows the attribute itself: GameHud.buildGridSlot)
 	end)
 end
 

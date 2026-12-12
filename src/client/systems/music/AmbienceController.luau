@@ -24,6 +24,7 @@
 	intro ends into opens with DAY_OPENING, the first thing heard after it.
 ]=]
 
+local Players = game:GetService("Players")
 local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
 
@@ -31,6 +32,15 @@ local SoundCatalog = shared("SoundCatalog")
 local SoundController = shared("SoundController")
 local SpawnIntroController = shared("SpawnIntroController")
 local preloadAudio = shared("preloadAudio")
+local OnboardingPhase = shared("OnboardingPhase")
+
+local LocalPlayer = Players.LocalPlayer
+
+-- On the player: false once the cutscene is over (CutsceneController); and
+-- true while the screen is black for the switch to the tutorial
+-- (CutsceneService)
+local CUTSCENE_ATTRIBUTE = "CutsceneRunning"
+local SWITCH_ATTRIBUTE = "TutorialSwitch"
 
 -- A seamless loop, heard all night
 local WIND_KEY = "NightWind"
@@ -131,6 +141,10 @@ local AmbienceController = {
 	-- The day sound to open with (DAY_OPENING), until it has been played or
 	-- the intro ended into night
 	_opening = nil,
+	-- Whether any of it may play: not before the spawn intro is over -- nor,
+	-- in the Cutscene place, before the cutscene is, and not again from the
+	-- switch to the tutorial till its spawn intro is
+	_started = false,
 }
 
 local function currentMood(): string
@@ -359,6 +373,9 @@ function AmbienceController:_scheduleFlies()
 end
 
 function AmbienceController:_refresh()
+	if not self._started then
+		return
+	end
 	local mood = currentMood()
 	if mood == self._mood then
 		return
@@ -388,17 +405,55 @@ function AmbienceController:onStart()
 		preloadAudio(ids)
 	end)
 
+	for _, attribute in { "DayNight", "DayNightNext", "BossAlive" } do
+		workspace:GetAttributeChangedSignal(attribute):Connect(function()
+			self:_refresh()
+		end)
+	end
+
 	-- Once the spawn intro is over: the day's first sound DAY_OPENING_AT after
 	-- it -- DAY_OPENING -- or the night's wind fading in
 	SpawnIntroController:OnDone(function()
+		self._started = true
 		self._opening = DAY_OPENING
-		for _, attribute in { "DayNight", "DayNightNext", "BossAlive" } do
-			workspace:GetAttributeChangedSignal(attribute):Connect(function()
-				self:_refresh()
-			end)
-		end
 		self:_refresh()
 	end)
+
+	-- The Cutscene place's cutscene first: its night's from the moment it is
+	-- over -- everything is silent till then (CutsceneController) -- and none
+	-- of it from the switch to the tutorial on, till its spawn intro is over
+	if OnboardingPhase.isCutscene() then
+		task.spawn(function()
+			while LocalPlayer:GetAttribute(CUTSCENE_ATTRIBUTE) ~= false and OnboardingPhase.isCutscene() do
+				LocalPlayer:GetAttributeChangedSignal(CUTSCENE_ATTRIBUTE):Wait()
+			end
+			if OnboardingPhase.isCutscene() and not LocalPlayer:GetAttribute(SWITCH_ATTRIBUTE) then
+				self._started = true
+				self:_refresh()
+			end
+		end)
+		local handedOver = false
+		local function handOver()
+			if handedOver then
+				return
+			end
+			handedOver = true
+			self._started = false
+			self._mood = nil
+			self._generation += 1
+			self:_setWind(false)
+		end
+		LocalPlayer:GetAttributeChangedSignal(SWITCH_ATTRIBUTE):Connect(function()
+			if LocalPlayer:GetAttribute(SWITCH_ATTRIBUTE) then
+				handOver()
+			end
+		end)
+		OnboardingPhase.changed(function(phase)
+			if phase ~= OnboardingPhase.CUTSCENE then
+				handOver()
+			end
+		end)
+	end
 end
 
 return AmbienceController

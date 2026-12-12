@@ -18,6 +18,9 @@ local ns = Net.Server("Train")
 local sellBones = ns:Rpc("SellBones")
 
 local increaseDeals =  shared("increaseDeals")
+-- The level every client builds the train at (TrainController); the same
+-- event increaseDeals fires on an upgrade
+local increaseTrainModel = Net.Server("TrainIncrease"):Event("IncreaseTrainModel")
 
 local RNG = Random.new()
 
@@ -193,6 +196,16 @@ function TrainService:StartTrains()
 			self._running = false
 			return
 		end
+		-- The train itself: the model tagged Train, found in onStart. With none
+		-- in the workspace, _runOneTrain failed on it ("attempt to index nil
+		-- with 'PivotTo'", reported 12-06) and left _running set, so no later
+		-- day could bring a train either. Now said plainly, and the next day
+		-- looks again.
+		if not (self._template and self._template.Parent) then
+			warn("TrainService: no model tagged Train in the workspace, so the train cannot run")
+			self._running = false
+			return
+		end
 		repeat
 			self._again = false
 			self._leave = false
@@ -222,6 +235,66 @@ end
 function TrainService:StopTrains()
 	self._leave = true
 	self._again = false
+end
+
+--[=[
+	The train stood at the station for good, going nowhere: a prop for the
+	cutscene, where there is no day and nothing is traded (CutsceneService).
+	TrainState stays None, so every client snaps its visual there rather than
+	driving it in. Where it stood before is kept, for ResetForTutorial. Waits
+	for the station, as onStart does.
+
+	The train is read straight off its tag: onStart's observer hands it over
+	on a deferred thread, so self._template may not be set yet when this runs.
+]=]
+function TrainService:Park()
+	local _, station = trainMarkers.waitAll(MARKER_WAIT)
+	local train = self._template or CollectionService:GetTagged("Train")[1]
+	if not train then
+		warn("TrainService: nothing tagged Train to park")
+		return
+	elseif not station then
+		warn(("TrainService: no TrainStation in a model tagged %s to park the train at"):format(trainMarkers.TAG))
+		return
+	end
+	if not self._homePivot then
+		self._homePivot = train:GetPivot()
+	end
+	workspace:SetAttribute("TrainState", "None")
+	train:PivotTo(station.CFrame)
+end
+
+--[=[
+	The train as it is when a server starts, for the tutorial that follows the
+	cutscene on the same server (CutsceneService): level 0 -- its model, its
+	price range and its best price -- no price rolled yet (the first day's
+	train starts that, _runPrices), nothing on it, and stood back where it
+	was before Park. Every client builds the level-0 train
+	(IncreaseTrainModel, TrainLevel). Only while no train runs: the cutscene
+	never starts one.
+]=]
+function TrainService:ResetForTutorial()
+	self._trainLevel = 0
+	self._priceRange = TrainConfig.Init
+	self._price = 0
+	self._newPriceNow = false
+	self._leave = false
+	self._again = false
+	self:_publishBestPrice()
+	workspace:SetAttribute("TrainLevel", 0)
+	workspace:SetAttribute("TrainPrice", nil)
+	workspace:SetAttribute("TrainPriceAt", nil)
+	workspace:SetAttribute("TrainState", "None")
+	workspace:SetAttribute(CARGO_ATTRIBUTE, 0)
+	workspace:SetAttribute(BONE_CARGO_ATTRIBUTE, 0)
+	workspace:SetAttribute(BONE_SELLER_ATTRIBUTE, nil)
+
+	local train = self._template or CollectionService:GetTagged("Train")[1]
+	if train and self._homePivot then
+		train:PivotTo(self._homePivot)
+	end
+	self._homePivot = nil
+	increaseTrainModel:FireAll(0)
 end
 
 -- What a sale pays before rounding: the class multiplier, then the totems

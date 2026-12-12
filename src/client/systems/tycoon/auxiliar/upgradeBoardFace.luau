@@ -92,6 +92,9 @@ local CONTENT_GAP, CONTENT_PAD = 22, 30
 local EM_PER_CHAR = 0.56
 
 local WORD_MAX = "MAX LEVEL"
+-- An upgrade that costs nothing (TycoonController's free first pipe) -- never
+-- a Robux board's, nor one with a word of its own (the stacker's SELL $0)
+local WORD_FREE = "FREE"
 
 -- The Robux sign, on a board sold for Robux (info.robux): this share of the
 -- cash's height, square as the glyph is (the cash is wider than tall)
@@ -541,7 +544,8 @@ end
 
 -- The price and the button, as the money and the level-up stand: green with
 -- the price while it can be bought, dark with it in red while the money is
--- short, dark with an hourglass while it levels up
+-- short, dark with an hourglass while it levels up -- and FREE, green, alone
+-- in the middle (no money bag beside it), for an upgrade that costs nothing
 function upgradeBoardFace.refresh(board, price: number?, affordable: boolean, busy: boolean, maxed: boolean)
 	local button = board.button
 	-- A locked board stays as drawn: dark, its lock and its message
@@ -549,7 +553,8 @@ function upgradeBoardFace.refresh(board, price: number?, affordable: boolean, bu
 		return
 	end
 
-	local words = if maxed then WORD_MAX elseif price then formatPrice(price, board.robux) else ""
+	local free = not maxed and price == 0 and not board.robux and board.word == nil
+	local words = if maxed then WORD_MAX elseif free then WORD_FREE elseif price then formatPrice(price, board.robux) else ""
 	-- Its word before the price, on a board that is only its button
 	if board.word then
 		words = if words == "" then board.word else board.word .. "  " .. words
@@ -579,8 +584,12 @@ function upgradeBoardFace.refresh(board, price: number?, affordable: boolean, bu
 		board.cash.Visible = not busy
 	end
 	board.hourglass.Visible = busy
-	if board.buttonOnly then
+	-- The slot only for the hourglass on a board that is only its button, and
+	-- beside FREE: the word alone in the middle
+	if board.buttonOnly or free then
 		board.slot.Visible = busy
+	else
+		board.slot.Visible = true
 	end
 end
 

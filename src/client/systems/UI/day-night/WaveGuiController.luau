@@ -45,13 +45,24 @@ local function waveNumber(): number
 	return tonumber(workspace:GetAttribute("NextWave")) or math.max(wave, 1)
 end
 
--- The model's label, or nil while it has not streamed in
+-- The model's label, or nil while it has not streamed in. Looked for in
+-- every SurfaceGui on the board, not only the first: the board has a second
+-- one, "ignore", the backdrop's, and a client can get that one first -- the
+-- label was then never found and the sign kept the "WAVE 67" it was made
+-- with (the user, 12-09: "why wavegui is not showing me the current wave im
+-- in, it shows me this always")
 local function labelOf(model: Instance): TextLabel?
 	local board = model:FindFirstChild(BOARD_NAME)
-	local surface = board and board:FindFirstChildWhichIsA("SurfaceGui")
-	local label = surface and surface:FindFirstChild(LABEL_NAME)
-	if label and label:IsA("TextLabel") then
-		return label
+	if not board then
+		return nil
+	end
+	for _, surface in board:GetChildren() do
+		if surface:IsA("SurfaceGui") then
+			local label = surface:FindFirstChild(LABEL_NAME)
+			if label and label:IsA("TextLabel") then
+				return label
+			end
+		end
 	end
 	return nil
 end

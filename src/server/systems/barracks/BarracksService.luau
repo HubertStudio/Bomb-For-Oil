@@ -1,7 +1,10 @@
 --!nonstrict
 
 local toPlayer = shared("toPlayer")
+-- The Cutscene place's analytics: defences upgraded on the grid
+local Funnels = shared("Funnels")
 local Profiler = shared("Profiler")
+local Signal = shared("Signal")
 local increaseArcherTower = shared("increaseArcherTower")
 local increaseCanon = shared("increaseCanon")
 local increaseFence = shared("increaseFence")
@@ -22,6 +25,10 @@ local ClassService = shared("ClassService")
 local PlacementGrid = shared("PlacementGrid")
 local BarrackConfig = shared("BarrackConfig")
 local growBarracksGround = shared("growBarracksGround")
+-- The Lobby's barracks boosts: bought there for each kind of defence, they
+-- count here on every one placed (BOOST_ATTRIBUTE)
+local Data = shared("Data")
+local BarracksBoostConfig = shared("BarracksBoostConfig")
 
 -- The barracks model levelling up, on every client (BarracksController)
 local increaseBarrackModel = Net.Server("BarracksIncrease"):Event("IncreaseBarrackModel")
@@ -95,6 +102,57 @@ local PLACED_TAG = "PlacedDefence"
 -- that shows (the user, 12-04: "make it 1"; it was a faint 0.9 box)
 local PLACED_TRANSPARENCY = 1
 
+-- On a placed part broken by the wave, and how long it stays after, so every
+-- client knows it was broken before it goes (_updateDefences)
+local BROKEN_ATTRIBUTE = "Broken"
+local BROKEN_RELEASE_DELAY = 0.2
+-- On a placed part taken away without a sale or a break -- moved on the map,
+-- or cleared for the tutorial after the cutscene: every client lets its
+-- model go as it is (PlacedDefenceController)
+local MOVED_ATTRIBUTE = "Moved"
+
+--[=[
+	The Lobby's barracks boosts (BarracksBoostConfig; the user, 12-06): a
+	defence of a kind the config lists gets, in this round, the highest
+	boost any player in the server has bought for that kind ("for multiplier
+	take the biggest boost between of all players in the server for that
+	specific defence") -- its damage and its health up by the config's share
+	a level. Not the Tesla Tower, a totem or a Robux defence.
+
+	On the workspace, for every client's panels (barracksBoost):
+	BOOST_ATTRIBUTE .. id the level the kind gets now, 0 for none, and
+	BOOST_BY_ATTRIBUTE .. id the UserId of the player it comes from, 0 for
+	nobody. On each placed part, BOOST_ATTRIBUTE the level it has.
+
+	The records keep the stats as bought, unboosted: the boost goes onto the
+	part as it is built (buildPlacedPart), and onto the ones standing
+	whenever a kind's level changes -- a player joining or leaving
+	(_refreshBoosts, _applyBoost).
+]=]
+local BOOST_ATTRIBUTE = "BarracksBoost"
+local BOOST_BY_ATTRIBUTE = "BarracksBoostBy"
+
+-- [kind] = the boost level the defences of that kind get now
+local boostLevels: { [string]: number } = {}
+
+-- The boost level a defence bought as `record` gets now: 0 for none
+local function boostFor(record): number
+	if record.totem or record.stock or not BarracksBoostConfig.get(record.name) then
+		return 0
+	end
+	return boostLevels[record.name] or 0
+end
+
+-- `value` with what boost level `level` adds to `stat` ("damage",
+-- "hitpoints"), to the hundredth
+local function boosted(value: number?, stat: string, level: number): number
+	local base = tonumber(value) or 0
+	if level <= 0 or base == 0 then
+		return base
+	end
+	return math.floor(base * BarracksBoostConfig.multiplier(stat, level) * 100 + 0.5) / 100
+end
+
 local ArcherTowerConfig = shared("ArcherTowerConfig")
 local CanonConfig = shared("CanonConfig")
 local FenceConfig = shared("FenceConfig")
@@ -158,6 +216,12 @@ local function sellValue(record): number?
 end
 
 local BarracksService = {
+    -- Fired (player, name) when a player puts a defence down on the grid
+    Placed = Signal.new(),
+    -- Fired (player) when a player drops what they carry -- the Drop button,
+    -- the mouse wheel, a tool taken out -- and it is sold back
+    Dropped = Signal.new(),
+
     -- Which cells are already built on: [surfaceInstance] = { ["x,z"] = true }
     _occupiedCells = {},
 
@@ -165,6 +229,13 @@ local BarracksService = {
     -- refund exactly that rather than re-deriving a price the levels may have
     -- moved on from.
     _carriedDefence = {},
+
+    -- [defence key] = how many of it are still to be had for nothing (GiveFree)
+    _free = {},
+
+    -- A say over where defences may go, beyond the grid's own rules, or nil
+    -- (SetPlacementGate)
+    _placementGate = nil,
 
     -- [stock attribute] = { hitpoints | false, ... }: one entry per Robux
     -- defence put onto its stock, in the order they went on -- the health a
@@ -181,6 +252,13 @@ local BarracksService = {
     -- [part] = the component running it, for placed defences that do something.
     -- A fence has no entry: it is a wall, and there is nothing to tick.
     _defences = {},
+
+	-- [UserId] = { boosts = their saved BarracksBoost, order = how many came
+	-- before them }: everyone here whose data is in (_refreshBoosts)
+	_boostsOf = {},
+	_boostJoins = 0,
+	-- [kind] = the UserId whose boost the kind gets now
+	_boostBy = {},
 
     _items = {},
     _barrackLevel = 0,
@@ -224,13 +302,18 @@ end
 	before the level is written, so whatever reacts to the level finds the
 	lines already there.
 ]=]
-function BarracksService:_applyBarracksGround()
+-- Every cell the barracks' first `level` levels give the grid, all told
+local function cellsUpTo(level: number): number
 	local cells = 0
-	for level = 1, self._barrackLevel do
-		local tier = BarrackConfig.Capacity[level]
+	for at = 1, level do
+		local tier = BarrackConfig.Capacity[at]
 		cells += tier and tonumber(tier.cells) or 0
 	end
-	workspace:SetAttribute(GRID_LINES_ATTRIBUTE, growBarracksGround(cells))
+	return cells
+end
+
+function BarracksService:_applyBarracksGround()
+	workspace:SetAttribute(GRID_LINES_ATTRIBUTE, growBarracksGround(cellsUpTo(self._barrackLevel)))
 end
 
 --[=[
@@ -450,7 +533,7 @@ end
 	a raycast finds, and what the NPCs can be pointed at. The client's clone is
 	the appearance laid over it.
 ]=]
-local function buildPlacedPart(record, cframe: CFrame, size: Vector3, owner: Player): BasePart
+local function buildPlacedPart(record, cframe: CFrame, size: Vector3, owner: Player?): BasePart
 	local part = Instance.new("Part")
 	part.Name = record.name
 	part.Size = size
@@ -465,7 +548,8 @@ local function buildPlacedPart(record, cframe: CFrame, size: Vector3, owner: Pla
 	part.BottomSurface = Enum.SurfaceType.Smooth
 
 	part:SetAttribute("Defence", record.name)
-	part:SetAttribute("Owner", owner.UserId)
+	-- None for one the game put down itself (PlaceDefence): nobody's own
+	part:SetAttribute("Owner", if owner then owner.UserId else nil)
 
 	-- When it was put down, on the clock every client shares. A client seeing
 	-- this part arrive plays the placement animation only if it is fresh --
@@ -490,7 +574,12 @@ local function buildPlacedPart(record, cframe: CFrame, size: Vector3, owner: Pla
 	-- engages at once -- 0 none, 1 one at a time, 2 everything in range -- so a
 	-- fence is Attack 0 and is only ever a wall with hitpoints.
 	part:SetAttribute("Attack", record.attack)
-	part:SetAttribute("Damage", record.damage)
+	-- With the barracks boost its kind gets now on top (boostFor), taken up
+	-- again on the ones standing whenever that changes (_applyBoost)
+	local boost = boostFor(record)
+	part:SetAttribute(BOOST_ATTRIBUTE, boost)
+	part:SetAttribute("Damage", boosted(record.damage, "damage", boost))
+	local maxHitpoints = boosted(record.hitpoints, "hitpoints", boost)
 	-- What the wave has to chew through. Zombies take this down and nothing else
 	-- -- _updateDefences is what actually removes the part once it reaches zero,
 	-- because only this service knows which grid cells to give back.
@@ -501,13 +590,17 @@ local function buildPlacedPart(record, cframe: CFrame, size: Vector3, owner: Pla
 	-- A defence placed again after being lifted keeps the damage it had taken:
 	-- lifting and putting back down must not be a free repair. Its maximum stays
 	-- what was paid for, so its health bar still reads against the full amount.
-	part:SetAttribute("Hitpoints", record.currentHitpoints or record.hitpoints)
+	-- (No more than its boosted maximum: a boost gone while it was carried)
+	part:SetAttribute(
+		"Hitpoints",
+		if record.currentHitpoints then math.min(record.currentHitpoints, maxHitpoints) else maxHitpoints
+	)
 
 	-- What it started with, so a health bar has something to divide by. Needed as
 	-- its own attribute rather than read once at placement: a client joining
 	-- mid-night finds a defence already half broken and has no other way to know
 	-- how much of the bar that is.
-	part:SetAttribute("MaxHitpoints", record.hitpoints)
+	part:SetAttribute("MaxHitpoints", maxHitpoints)
 	part:SetAttribute("FireRate", record.fireRate)
 	part:SetAttribute("Blast", record.blast)
 
@@ -580,6 +673,9 @@ function BarracksService:SellPlacement(placement)
 		local maxHitpoints = part:GetAttribute("MaxHitpoints") or 0
 		local hitpoints = part:GetAttribute("Hitpoints") or 0
 		self:AddStock(record.stock, if hitpoints < maxHitpoints then hitpoints else nil)
+	elseif record.free then
+		-- One of the free ones: to be had again, rather than paid out
+		self:_setFree(record.name, self:GetFree(record.name) + 1)
 	else
 		local maxHitpoints = part:GetAttribute("MaxHitpoints") or 0
 		local hitpoints = part:GetAttribute("Hitpoints") or 0
@@ -593,6 +689,46 @@ function BarracksService:SellPlacement(placement)
 	end
 	part:SetAttribute("Sold", true)
 	self:ReleasePlacement(part)
+end
+
+--[=[
+	`count` more of `defence` (its key: "Fence") to be had for nothing. A pickup
+	takes one of them while any are left, before any money -- and so does one
+	put down from the defence map (PlaceFromMap); dropping it, or
+	selling it back off the grid, puts it back rather than paying out. On the
+	workspace as Free<key>, for the pickup prompts and the placement preview
+	to price by (defencePrice). For the tutorial's fences.
+]=]
+function BarracksService:GiveFree(defence: string, count: number)
+	self:_setFree(defence, self:GetFree(defence) + count)
+end
+
+-- How many of `defence` are still to be had for nothing (GiveFree)
+function BarracksService:GetFree(defence: string): number
+	return self._free[defence] or 0
+end
+
+--[=[
+	A say over where defences go, beyond the grid's own rules: `gate` is asked
+	(player, surface, cellX, cellZ) about every placement -- in the world,
+	from the defence map (PlaceFromMap), or a placed one moved there
+	(MovePlacement) -- the cell the footprint starts from, and one it says no
+	to is refused. Nil for none, as it is outside the tutorial -- whose gate
+	keeps the first fences to its line (TutorialService).
+]=]
+function BarracksService:SetPlacementGate(gate: ((Player, Instance, number, number) -> boolean)?)
+	self._placementGate = gate
+end
+
+-- Whether cell (cellX, cellZ) of `surface` has something standing on it
+function BarracksService:IsBuiltOn(surface: Instance, cellX: number, cellZ: number): boolean
+	local cells = self._occupiedCells[surface]
+	return cells ~= nil and cells[PlacementGrid.cellKey(cellX, cellZ)] ~= nil
+end
+
+function BarracksService:_setFree(defence: string, count: number)
+	self._free[defence] = if count > 0 then count else nil
+	workspace:SetAttribute("Free" .. defence, if count > 0 then count else nil)
 end
 
 --[=[
@@ -742,9 +878,19 @@ function BarracksService:_updateDefences(dt: number)
 		-- it was put down.
 		local maxHitpoints = part:GetAttribute("MaxHitpoints") or 0
 
-		if maxHitpoints > 0 and (part:GetAttribute("Hitpoints") or 0) <= 0 then
-			finished = finished or {}
-			table.insert(finished, part)
+		-- Marked Broken, and taken away a moment later rather than there and
+		-- then: so every client has heard it was broken before its part goes,
+		-- and brings it down (playCollapse) rather than letting it vanish. Its
+		-- last blow and its going could otherwise land on a client together, a
+		-- defence broken in one blow looking like one simply removed. It does
+		-- nothing more meanwhile -- a tower stops firing -- and it is only
+		-- marked the once. (From the cutscene, 12-07.)
+		if maxHitpoints > 0 and (part:GetAttribute("Hitpoints") or 0) <= 0 and not part:GetAttribute(BROKEN_ATTRIBUTE) then
+			part:SetAttribute(BROKEN_ATTRIBUTE, true)
+			self._defences[part] = nil
+			task.delay(BROKEN_RELEASE_DELAY, function()
+				self:ReleasePlacement(part)
+			end)
 		end
 	end
 
@@ -966,6 +1112,117 @@ function BarracksService:_book(placement, cellX: number, cellZ: number, footX: n
 end
 
 --[=[
+	A defence the game puts down itself, with no player carrying it: `name`
+	(its canonical name -- "Fence") at `level` of its config, whatever level is
+	unlocked, on `surface` with its footprint's low corner at `cellX`, `cellZ`,
+	turned `turns` quarter turns, `height` tall (its model's, as a client would
+	measure it). Free, and nobody's (no Owner). Stands exactly as one a player
+	placed would: the same part, the same booked cells, broken and swept the
+	same way (_updateDefences). The cutscene's defence line (CutsceneService).
+
+	Nil, and why, when it cannot: not a defence, no such level, not a Placeble
+	surface, off the grid, or a cell already built on.
+]=]
+function BarracksService:PlaceDefence(
+	name: string,
+	level: number,
+	surface: Instance,
+	cellX: number,
+	cellZ: number,
+	turns: number,
+	height: number
+): (BasePart?, string?)
+	local entry = getDefenceEntry(name)
+	if not entry then
+		return nil, ("'%s' is not a defence"):format(tostring(name))
+	end
+	local capacity = entry.config.Capacity[level]
+	if not capacity then
+		return nil, ("%s has no level %s"):format(entry.key, tostring(level))
+	end
+	if not CollectionService:HasTag(surface, PlacementGrid.TAG) then
+		return nil, ("%s is not a %s surface"):format(surface:GetFullName(), PlacementGrid.TAG)
+	end
+	local surfaceCFrame, surfaceSize = PlacementGrid.getSurfaceFrame(surface)
+	if not surfaceCFrame then
+		return nil, ("%s has no grid"):format(surface:GetFullName())
+	end
+
+	local volume = PlacementGrid.occupiedSize(entry.key, height)
+	local footX, footZ = PlacementGrid.footprintCells(volume, turns)
+	local cframe = PlacementGrid.toWorld(surfaceCFrame, surfaceSize, cellX, cellZ, footX, footZ)
+	if not cframe then
+		return nil, ("a %dx%d footprint at %d,%d does not fit on %s"):format(footX, footZ, cellX, cellZ, surface.Name)
+	end
+	if not self:_cellsFree(surface, cellX, cellZ, footX, footZ) then
+		return nil, ("cell %d,%d on %s is already built on"):format(cellX, cellZ, surface.Name)
+	end
+
+	-- What picking it up at that level would have carried (pickupDefence)
+	local record = {
+		name = entry.key,
+		price = capacity.price or 0,
+		level = level,
+		range = capacity.radius or 0,
+		deadRange = capacity.deadrange or 0,
+		attack = entry.config.Attack or 0,
+		damage = capacity.damage or 0,
+		hitpoints = capacity.hitpoints or 0,
+		fireRate = capacity.firerate or 0,
+		blast = capacity.blast or 0,
+		chain = entry.config.Chain,
+	}
+	local part = buildPlacedPart(record, PlacementGrid.volumeCFrame(cframe, turns, volume), volume, nil)
+	self:_book({
+		name = entry.key,
+		owner = nil,
+		part = part,
+		surface = surface,
+		cells = {},
+		record = record,
+	}, cellX, cellZ, footX, footZ)
+	return part
+end
+
+--[=[
+	The barracks model shown at `level` -- every client building it there
+	(BarracksController), joining later too (BarrackLevel) -- and nothing else
+	of that level's. The ground stays as the barracks' own level has it: the
+	Cutscene place's cutscene was made over the map's own three rows, its
+	horde stopping just short of the fences on their edge. Nothing is bought
+	either: the barracks' own level stays where it is, and with it what their
+	panel sells next. The cutscene's, at the top (CutsceneService); back to
+	the barracks' own with ResetForTutorial.
+]=]
+function BarracksService:ShowLevel(level: number)
+	workspace:SetAttribute("BarrackLevel", level)
+	increaseBarrackModel:FireAll(level)
+end
+
+--[=[
+	The grid put back as a new run's, for the tutorial after the cutscene
+	(CutsceneService, under the black): every defence standing on it taken
+	away -- marked Moved first, so no client plays a sale or a collapse for
+	it -- nothing free left over, and the ground (_applyBarracksGround) and
+	the barracks model (ShowLevel) at the barracks' own level again.
+]=]
+function BarracksService:ResetForTutorial()
+	local parts = {}
+	for part in self._placementByPart do
+		table.insert(parts, part)
+	end
+	for _, part in parts do
+		part:SetAttribute(MOVED_ATTRIBUTE, true)
+		self:ReleasePlacement(part)
+	end
+	for defence in table.clone(self._free) do
+		self:_setFree(defence, 0)
+	end
+	self:_applyBarracksGround()
+	self:ShowLevel(self._barrackLevel)
+end
+
+--[=[
 	New defences of `kind` bought and put down from the barracks' defence map
 	(the user, 11-20), one on each of `cells` -- { { x, z }, ... }, a row of
 	them at most MAP_ROW_MAX long -- turned `turns` quarter turns, `size` being
@@ -1028,13 +1285,24 @@ function BarracksService:PlaceFromMap(
 			cellX, cellZ = math.floor(cellX), math.floor(cellZ)
 			local cframe = PlacementGrid.toWorld(surfaceCFrame, surfaceSize, cellX, cellZ, footX, footZ)
 			local free, alike = false, nil
-			if cframe then
+			-- Only where whatever has a say says it may go (SetPlacementGate),
+			-- as in the world: the tutorial's fences one after another along
+			-- its line
+			local gate = self._placementGate
+			if cframe and not (gate and not gate(player, surface, cellX, cellZ)) then
 				free, alike = self:_mapCells(surface, cellX, cellZ, footX, footZ, entry.key)
 			end
 			if free then
-				if price > 0 and not DollarsService:SpendDollars(price) then
+				-- One of the free ones while any are left (GiveFree), as a pickup
+				-- takes it: nothing paid, and put back rather than paid out once
+				-- sold
+				local gift = self:GetFree(entry.key) > 0
+				if not gift and price > 0 and not DollarsService:SpendDollars(price) then
 					why = "money"
 					break
+				end
+				if gift then
+					self:_setFree(entry.key, self:GetFree(entry.key) - 1)
 				end
 				-- Over one of its own kind: that one sold first and its cells
 				-- given back, for this one to stand in (placeDefence)
@@ -1045,7 +1313,7 @@ function BarracksService:PlaceFromMap(
 				-- selling and upgrading it later all work from the same fields
 				local record = {
 					name = entry.key,
-					price = price,
+					price = if gift then 0 else price,
 					level = level,
 					range = capacity.radius or 0,
 					deadRange = capacity.deadrange or 0,
@@ -1055,6 +1323,7 @@ function BarracksService:PlaceFromMap(
 					fireRate = capacity.firerate or 0,
 					blast = capacity.blast or 0,
 					chain = entry.config.Chain,
+					free = if gift then true else nil,
 				}
 				local part = buildPlacedPart(record, PlacementGrid.volumeCFrame(cframe, turns, volume), volume, player)
 				self:_book({
@@ -1066,6 +1335,8 @@ function BarracksService:PlaceFromMap(
 					record = record,
 				}, cellX, cellZ, footX, footZ)
 				placed += 1
+				-- Down on the grid, as one carried there is (the tutorial's steps)
+				self.Placed:Fire(player, entry.key)
 			end
 		end
 	end
@@ -1113,6 +1384,11 @@ function BarracksService:MovePlacement(
 	end
 	cellX, cellZ = math.floor(cellX), math.floor(cellZ)
 	turns = math.floor(turns) % PlacementGrid.TURNS
+	-- Only where whatever has a say says it may go (SetPlacementGate)
+	local gate = self._placementGate
+	if gate and not gate(player, surface, cellX, cellZ) then
+		return nil, "blocked"
+	end
 
 	-- The volume it already fills: its footprint is its kind's, square, so
 	-- turning it books the same cells
@@ -1151,6 +1427,107 @@ function BarracksService:MovePlacement(
 		record = moved,
 	}, cellX, cellZ, footX, footZ)
 	return newPart
+end
+
+--[=[
+	The barracks boost every kind of defence gets now: the highest any
+	player here has for it (BarracksBoost/<id> in their data). On a tie it
+	stays whose it was, or goes to whoever came first. Put on the workspace,
+	and onto the defences standing whenever a kind's level changes.
+]=]
+function BarracksService:_refreshBoosts()
+	for _, defence in BarracksBoostConfig.Defences do
+		local kind = defence.Id
+		local current = self._boostBy[kind]
+		local best, by, order = 0, nil, math.huge
+		for userId, entry in self._boostsOf do
+			local level = math.clamp(math.floor(tonumber(entry.boosts[kind]) or 0), 0, BarracksBoostConfig.MaxBoost)
+			if level <= 0 then
+				continue
+			end
+			if level > best or (level == best and by ~= current and (userId == current or entry.order < order)) then
+				best, by, order = level, userId, entry.order
+			end
+		end
+		self._boostBy[kind] = by
+		-- Whose first, so a panel drawn again on the level names the right one
+		workspace:SetAttribute(BOOST_BY_ATTRIBUTE .. kind, by or 0)
+		if (boostLevels[kind] or 0) ~= best then
+			boostLevels[kind] = best
+			self:_applyBoost(kind)
+		end
+		workspace:SetAttribute(BOOST_ATTRIBUTE .. kind, best)
+	end
+end
+
+--[=[
+	The defences of `kind` standing now, given the boost it gets now: their
+	damage, and their health as a share of their maximum -- a boost coming
+	or going is neither a repair nor a wound -- read again by whatever runs
+	them (Turret, Trap: Retune).
+]=]
+function BarracksService:_applyBoost(kind: string)
+	for part, placement in self._placementByPart do
+		local record = placement.record
+		if placement.name ~= kind or not record then
+			continue
+		end
+		local boost = boostFor(record)
+		part:SetAttribute(BOOST_ATTRIBUTE, boost)
+		part:SetAttribute("Damage", boosted(record.damage, "damage", boost))
+		local maxHitpoints = boosted(record.hitpoints, "hitpoints", boost)
+		local oldMax = part:GetAttribute("MaxHitpoints") or 0
+		if maxHitpoints > 0 and oldMax > 0 and maxHitpoints ~= oldMax then
+			local share = math.clamp((part:GetAttribute("Hitpoints") or 0) / oldMax, 0, 1)
+			part:SetAttribute("MaxHitpoints", maxHitpoints)
+			part:SetAttribute("Hitpoints", math.floor(share * maxHitpoints * 100 + 0.5) / 100)
+		end
+		local component = self._defences[part]
+		if component and component.Retune then
+			component:Retune()
+		end
+	end
+end
+
+--[=[
+	Everyone's barracks boosts, from their data as it comes in, kept while
+	they are here and let go as they leave (_refreshBoosts)
+]=]
+function BarracksService:_watchBoosts()
+	for _, defence in BarracksBoostConfig.Defences do
+		workspace:SetAttribute(BOOST_ATTRIBUTE .. defence.Id, 0)
+		workspace:SetAttribute(BOOST_BY_ATTRIBUTE .. defence.Id, 0)
+	end
+	Data:onReady(function(user)
+		local player = user:getInstance()
+		local userId = user.UserId
+		self._boostJoins += 1
+		local order = self._boostJoins
+		user:observe(BarracksBoostConfig.DataKey, function(saved)
+			if not (player and player.Parent) then
+				return
+			end
+			-- Copied a kind at a time: what comes may be a read-only view
+			local boosts = {}
+			if type(saved) == "table" then
+				for _, defence in BarracksBoostConfig.Defences do
+					boosts[defence.Id] = saved[defence.Id]
+				end
+			end
+			self._boostsOf[userId] = { boosts = boosts, order = order }
+			self:_refreshBoosts()
+		end)
+	end)
+	Data:onLeaving(function(user)
+		self:_forgetBoosts(user.UserId)
+	end)
+end
+
+function BarracksService:_forgetBoosts(userId: number)
+	if self._boostsOf[userId] then
+		self._boostsOf[userId] = nil
+		self:_refreshBoosts()
+	end
 end
 
 function BarracksService:onStart()
@@ -1206,6 +1583,13 @@ function BarracksService:onStart()
 		-- to cents; the refund on drop uses this same price from the record.
 		local price = math.floor(capacity.price * ClassService:GetMultiplier(player, "DefencePrice") * 100 + 0.5) / 100
 
+		-- One of the free ones while any are left (GiveFree): nothing to pay,
+		-- and put back rather than refunded once dropped
+		local free = not entry.stock and self:GetFree(entry.key) > 0
+		if free then
+			price = 0
+		end
+
 		-- Paid for in Robux rather than unlocked, so what gates it is how many
 		-- have been bought and not yet put down. Taken here, before the
 		-- attributes are set, so a refused pickup cannot spend one.
@@ -1223,6 +1607,9 @@ function BarracksService:onStart()
 		-- non-positive amount, so a free defence skips the charge entirely.
 		if price > 0 and not DollarsService:SpendDollars(price) then
 			return false
+		end
+		if free then
+			self:_setFree(entry.key, self:GetFree(entry.key) - 1)
 		end
 
 		-- No model reference: the pickup models exist only on the client, so all
@@ -1258,6 +1645,10 @@ function BarracksService:onStart()
 			-- Set only for a defence that came out of a bought stock, so
 			-- dropping knows to put it back rather than refund money
 			stock = entry.stock,
+
+			-- Set only for one of the free ones (GiveFree): dropping it puts
+			-- it back to be had again, the same way
+			free = if free then true else nil,
 
 			-- A damaged one dropped back onto the stock comes out first, with
 			-- the health it went in with; nil is a whole one
@@ -1305,6 +1696,9 @@ function BarracksService:onStart()
 			local hitpoints = record.currentHitpoints
 			local damaged = type(hitpoints) == "number" and hitpoints < (record.hitpoints or 0)
 			self:AddStock(record.stock, if damaged then hitpoints else nil)
+		elseif record and record.free then
+			-- One of the free ones: to be had again, rather than paid out
+			self:_setFree(record.name, self:GetFree(record.name) + 1)
 		else
 			-- A fresh pickup refunds what was paid; one lifted back off the grid
 			-- sells for that times the share of its health it has left, so a
@@ -1326,6 +1720,7 @@ function BarracksService:onStart()
 		player:SetAttribute("DefenceSellValue", nil)
 		player:SetAttribute("DefenceNoDrop", nil)
 		player:SetAttribute("Carry", nil)
+		self.Dropped:Fire(player)
 		return true
 	end)
 
@@ -1353,6 +1748,12 @@ function BarracksService:onStart()
 			return false
 		end
 		cellX, cellZ = math.floor(cellX), math.floor(cellZ)
+
+		-- Only where whatever has a say says it may go (SetPlacementGate)
+		local gate = self._placementGate
+		if gate and not gate(player, surface, cellX, cellZ) then
+			return false
+		end
 
 		-- Measured on the client, so bounded rather than believed
 		local volume = PlacementGrid.sanitizeSize(size)
@@ -1510,6 +1911,9 @@ function BarracksService:onStart()
 			record.totem:Destroy()
 		end
 
+		-- And whether it was only moved: lifted, and put down again
+		self.Placed:Fire(player, record.name, record.lifted == true)
+
 		-- The part goes back rather than a bare true, so the client can parent
 		-- its visual to it. That makes the model a child of the thing the server
 		-- owns: destroying the part -- a trap going off -- takes the visual with
@@ -1658,6 +2062,12 @@ function BarracksService:onStart()
 		if not newPart then
 			return false, why
 		end
+		-- The Cutscene place's analytics: its kind and its new level
+		local upgraded = self._placementByPart[newPart]
+		local record = upgraded and upgraded.record
+		if record then
+			Funnels.defenceUpgrade(player, record.name, record.level)
+		end
 		return newPart
 	end)
 
@@ -1690,7 +2100,13 @@ function BarracksService:onStart()
 		if not player then
 			return false, "gone"
 		end
-		local placed, why = self:PlaceFromMap(player, kind, surface, cells, turns, size)
+		-- Its own error caught and written to the server's log, and answered
+		-- as a refusal the map says on screen (BarracksViewController)
+		local ok, placed, why = pcall(self.PlaceFromMap, self, player, kind, surface, cells, turns, size)
+		if not ok then
+			warn("[Barracks] placing from the map failed:", placed)
+			return false, "error"
+		end
 		if not placed then
 			return false, why
 		end
@@ -1766,9 +2182,13 @@ function BarracksService:onStart()
 		return true
 	end)
 
-	-- No stale records for players who left mid-carry
+	-- The barracks boosts everyone here brings from the Lobby
+	self:_watchBoosts()
+
+	-- No stale records for players who left mid-carry, nor boosts
 	Players.PlayerRemoving:Connect(function(player)
 		self._carriedDefence[player] = nil
+		self:_forgetBoosts(player.UserId)
 	end)
 end
 

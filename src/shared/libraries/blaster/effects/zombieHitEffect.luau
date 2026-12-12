@@ -21,10 +21,16 @@
 	when the last of it is. Everything is pushed a little toward the camera
 	(ZOffset), so the half of the flash that would be inside the zombie is not
 	lost in it.
+
+	In slow motion it goes as slowly as the world: its particles slowed with
+	every other (tutorialSlowMotion), its light faded and its emitters kept
+	on the world's clock (worldClock), so none of it is cut off part way.
 ]=]
 
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
+
+local worldClock = shared("worldClock")
 
 local STAR_TEXTURE = "rbxasset://textures/particles/sparkles_main.dds"
 local GLOW_TEXTURE = "rbxasset://textures/particles/explosion01_implosion_main.dds"
@@ -201,7 +207,8 @@ local function flashLight(at: Vector3)
 	end
 	lightAttachment.Position = at
 	light.Brightness = LIGHT_BRIGHTNESS
-	lightTween = TweenService:Create(light, TweenInfo.new(LIGHT_TIME, Enum.EasingStyle.Quad), { Brightness = 0 })
+	local fade = TweenInfo.new(LIGHT_TIME / worldClock.scale(), Enum.EasingStyle.Quad)
+	lightTween = TweenService:Create(light, fade, { Brightness = 0 })
 	lightTween:Play()
 end
 
@@ -223,7 +230,7 @@ local function zombieHitEffect(position: Vector3, normal: Vector3)
 	end
 	flashLight(position + up * 0.5)
 
-	task.delay(CLEANUP_AFTER, function()
+	worldClock.delay(CLEANUP_AFTER, function()
 		hit:Destroy()
 	end)
 end

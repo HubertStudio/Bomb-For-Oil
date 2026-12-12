@@ -1,4 +1,5 @@
 local Users = shared("Data")
+local OnboardingPhase = shared("OnboardingPhase")
 local Observers = shared("Observers")
 local TotemConfig = shared("TotemConfig")
 
@@ -69,6 +70,11 @@ function TotemsService:onStart()
 		local rawPlayer = player:getInstance()
 
 		local function giveEquippedTotem()
+			-- None while the Cutscene place's cutscene plays: nothing is placed
+			-- there, and the gun is all a player carries (CutsceneService)
+			if OnboardingPhase.isCutscene() then
+				return
+			end
 			local totemId = player:get("EquippedTotem")
 			local character = rawPlayer.Character
 			if not character then return end

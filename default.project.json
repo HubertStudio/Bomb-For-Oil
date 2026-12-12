@@ -1,5 +1,5 @@
 {
-  "name": "tycoon-framework-v2",
+  "name": "bomb-for-oil-cutscene",
   "tree": {
     "$className": "DataModel",
     "ReplicatedStorage": {
@@ -8,11 +8,17 @@
       },
       "Packages": {
         "$path": "pkg"
+      },
+      "CutscenePlayer": {
+        "$path": "src/cutscene/CutscenePlayer.luau"
       }
     },
     "ServerScriptService": {
       "Server": {
         "$path": "src/server"
+      },
+      "CutsceneServer": {
+        "$path": "src/cutscene/CutsceneServer.server.luau"
       }
     },
     "ServerStorage": {
@@ -22,7 +28,14 @@
     },
     "Players": {
       "$properties": {
-        "CharacterAutoLoads": true
+        "CharacterAutoLoads": false
+      }
+    },
+    "ReplicatedFirst": {
+      "$className": "ReplicatedFirst",
+      "$ignoreUnknownInstances": true,
+      "Cutscene": {
+        "$path": "src/cutscene/client"
       }
     },
     "StarterPlayer": {
@@ -31,6 +44,9 @@
         "$className": "StarterPlayerScripts",
         "Client": {
           "$path": "src/client"
+        },
+        "CutsceneClient": {
+          "$path": "src/cutscene/CutsceneClient.client.luau"
         }
       },
       "$ignoreUnknownInstances": true

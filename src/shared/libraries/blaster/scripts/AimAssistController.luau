@@ -239,5 +239,8 @@ function AimAssist:destroy()
 	end
 end
 
+-- Its part in taking the gun out, for the debug profiler
+AimAssist.enable = Profiler.wrapInner("Blaster.Equip > aim assist", AimAssist.enable)
+
 return AimAssist
 

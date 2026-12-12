@@ -26,6 +26,7 @@
 local AssetService = game:GetService("AssetService")
 local Profiler = shared("Profiler")
 local RunService = game:GetService("RunService")
+local worldClock = shared("worldClock")
 
 local TankLiquid = {}
 
@@ -741,8 +742,11 @@ function TankLiquid.attach(petrol: BasePart, height: number): () -> ()
 			write(liquid)
 		end
 
-		local function step(dt: number)
-			dt = math.min(dt, MAX_STEP)
+		local function step(realDt: number)
+			realDt = math.min(realDt, MAX_STEP)
+			-- The world's time, slowed in slow motion: the ripples and the slosh
+			-- with it -- but not how fast the level moves, which is the server's
+			local dt = realDt * worldClock.scale()
 			clock += dt
 			local camera = workspace.CurrentCamera
 			local size = petrol.Size
@@ -759,7 +763,7 @@ function TankLiquid.attach(petrol: BasePart, height: number): () -> ()
 			level = now
 			pourAngle += rng:NextNumber(-POUR_WANDER, POUR_WANDER) * dt
 			knock(math.min(math.abs(moved) * SLOSH_POUR, SLOSH_MAX), pourAngle)
-			local rate = if dt > 0 then math.abs(moved) / dt else 0
+			local rate = if realDt > 0 then math.abs(moved) / realDt else 0
 			local stirred = 1 + math.min(rate * AGITATION, AGITATION_MAX - 1)
 			local settle = if stirred > agitation then AGITATION_RISE else AGITATION_SETTLE
 			agitation += (stirred - agitation) * (1 - math.exp(-dt / settle))

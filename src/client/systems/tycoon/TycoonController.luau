@@ -30,11 +30,17 @@
 	  - at the last level the panel goes
 	  - the hoses' panel is out of sight while new hoses arrive
 	    (MiningController.onPipesUpgrading)
+	  - the hoses' first level is free while the tutorial shows the way to it
+	    (FREE_PIPE_ATTRIBUTE): its board says FREE, and it is not announced
 
 	The drill's, the hoses' and the tank's panels are drawn on the building
 	itself, on its model's UpgradePanel parts (ModelUpgradePanel, ON_MODEL),
 	and while they are, the sign is put away. A model with no such part still
 	has the sign.
+
+	In the Cutscene place every upgrade is set up again as its cutscene gives
+	way to the tutorial (_rebuild): the cutscene has every building at its
+	top, and the tutorial starts them again from their first levels.
 ]=]
 
 local notifyAlert = shared("notifyAlert")
@@ -59,6 +65,11 @@ local MiningController = shared("MiningController")
 local UpgradePanel = shared("UpgradePanel")
 local ModelUpgradePanel = shared("ModelUpgradePanel")
 local upgradeBenefits = shared("upgradeBenefits")
+local barracksBoost = shared("barracksBoost")
+local BarracksBoostConfig = shared("BarracksBoostConfig")
+local OnboardingPhase = shared("OnboardingPhase")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
 
 -- How long a press keeps its panel locked after the server says yes. The
 -- level-up animation takes the lock over when its event arrives, which is
@@ -74,6 +85,13 @@ local JOIN_QUIET = 5
 local MARKERLESS_AFTER = 2
 -- Seconds an upgrade brought by an unlock (the next defence) is kept quiet for
 local ARRIVAL_QUIET = 10
+-- The hoses' upgrade, and what is on the local player while the tutorial
+-- shows them the way to it: its first level theirs for nothing then
+-- (TutorialService's _watchPipes, PetrolService's _pipePrice -- the user,
+-- 12-09: "you should make the first update of the hoses when showing it to
+-- you, free")
+local PIPES_UPGRADE = "UpgradePipes1"
+local FREE_PIPE_ATTRIBUTE = "TutorialFreePipe"
 
 -- Markers whose sign is not a tycoon upgrade's: sold for Robux by a
 -- controller of their own, left alone here even if tagged TycoonButton
@@ -103,6 +121,16 @@ local READS = {
 	-- GRID LINES: as many as the grid has now (BarracksService)
 	UpgradeBarracks = { "GridLines" },
 }
+-- A defence's card: the barracks boost its kind gets in this round, and
+-- whose it is (barracksBoost) -- drawn again as players come and go
+for _, defence in BarracksBoostConfig.Defences do
+	local name = "Upgrade" .. defence.Id
+	local reads = READS[name] or {}
+	for _, attribute in barracksBoost.attributes(defence.Id) do
+		table.insert(reads, attribute)
+	end
+	READS[name] = reads
+end
 
 -- Panels drawn on their building itself, on the UpgradePanel parts of its
 -- model (ModelUpgradePanel): the marker the model is built in, by its name
@@ -121,9 +149,10 @@ local ON_MODEL = {
 -- face turned out of the model -- not on its back as well (the user, 12-04:
 -- "for drill hoses and oil tank, on the UpgradePanel put the button only at
 -- the front side, not also the backside of the upgrade panel"; "and for the
--- drills?"): all of them
+-- drills?"): the hoses' and the tank's. The drill's is drawn on both sides
+-- again (12-07: "the drill upgrade panel button should be on both sides of
+-- the upgradepanel").
 local FRONT_ONLY = {
-	UpgradeDrill1 = true,
 	UpgradePipes1 = true,
 	UpgradeStorage = true,
 }
@@ -194,7 +223,8 @@ function TycoonController:updateButton(value)
 					and v._arrivedAt ~= nil
 					and v._arrivedAt >= unlockedAt
 					and os.clock() < unlockedAt + ARRIVAL_QUIET
-				if not cameWithUnlock and not firstLook then
+				-- Nor one that costs nothing: the tutorial is saying so
+				if not cameWithUnlock and not firstLook and price > 0 then
 					table.insert(newlyAffordable, i)
 				end
 			end
@@ -276,6 +306,14 @@ function TycoonController:onInit()
 	Observers.observeAttribute(workspace, "Dollars", function(value)
 		self._dollars = tonumber(value)
 		self:updateButton(value)
+	end)
+	-- The hoses' first free, or not any more: priced again
+	LocalPlayer:GetAttributeChangedSignal(FREE_PIPE_ATTRIBUTE):Connect(function()
+		local entry = self._models[PIPES_UPGRADE]
+		if entry and not entry._maxed then
+			entry._price = self:_priceOf(PIPES_UPGRADE, (tonumber(entry._level) or 0) + 1)
+			self:updateButton(workspace:GetAttribute("Dollars"))
+		end
 	end)
 end
 
@@ -434,6 +472,10 @@ end
 	charges). Nil past the last level.
 ]=]
 function TycoonController:_priceOf(name: string, level: number): number?
+	-- The hoses' first, free while the tutorial shows the way to it
+	if name == PIPES_UPGRADE and level == 1 and LocalPlayer:GetAttribute(FREE_PIPE_ATTRIBUTE) == true then
+		return 0
+	end
 	local defence = if string.sub(name, 1, 7) == "Upgrade" then string.sub(name, 8) else nil
 	return defenceLevelPrice.of(defence, self._dictionary[name], level)
 end
@@ -540,7 +582,8 @@ end
 	the board as well.
 ]=]
 function TycoonController:_withoutMarker(name: string)
-	if not ON_MODEL[name] or self._markers[name] or self._markerless[name] or not self._dictionary[name] then
+	-- Nothing set up while everything is being taken down (_rebuild)
+	if self._rebuilding or not ON_MODEL[name] or self._markers[name] or self._markerless[name] or not self._dictionary[name] then
 		return
 	end
 	self._markerless[name] = self:_addUpgrade(name, nil)
@@ -703,8 +746,13 @@ function TycoonController:_addSign(name: string, model: Model): () -> ()
 	end
 end
 
-function TycoonController:onStart()
-	Observers.observeTag("TycoonButton", function(model)
+--[=[
+	Every marker tagged TycoonButton, as it comes and goes: the first of an
+	upgrade's markers sets the upgrade up, and each of them has a sign. Hands
+	back what stops watching, taking each of them down.
+]=]
+function TycoonController:_observeMarkers(): () -> ()
+	return Observers.observeTag("TycoonButton", function(model)
 		local name = model.Name
 		if SOLD_ELSEWHERE[name] then
 			return function() end
@@ -746,6 +794,69 @@ function TycoonController:onStart()
 			self:_withoutMarker(name)
 		end
 	end)
+end
+
+--[=[
+	Every upgrade set up again, from the levels its building stands at now:
+	in the Cutscene place, as its cutscene gives way to the tutorial on the
+	same server (onStart). The cutscene has every building at its top
+	(CutsceneService:_maxOut), and an upgrade set up at its top is done with
+	for good (_addUpgrade, handleMaxLevel), so the tutorial's buildings, put
+	back to their first levels under the switch's black, kept boards saying
+	MAX LEVEL (the user, 12-08: "the tycoon system all have the max level,
+	even if they are lvl 1"). Quiet, as on joining: whatever is within reach
+	then is noted, not said (updateButton).
+]=]
+function TycoonController:_rebuild()
+	-- Every marker let go of -- its sign, and its upgrade's set-up with the
+	-- last of them -- and nothing set up again meanwhile (_withoutMarker)
+	self._rebuilding = true
+	local stopMarkers = self._stopMarkers
+	self._stopMarkers = nil
+	if stopMarkers then
+		stopMarkers()
+	end
+	for name, takeDown in self._markedDown do
+		self._markedDown[name] = nil
+		takeDown()
+	end
+	-- Those drawn on their building with no marker
+	for name, takeDown in self._markerless do
+		self._markerless[name] = nil
+		takeDown()
+	end
+	self._rebuilding = nil
+	-- Whatever might be left of any of them
+	for _, entry in self._models do
+		for _, panel in entry._panels do
+			panel:Destroy()
+		end
+		if entry._mount then
+			entry._mount:Destroy()
+		end
+	end
+	for _, trove in self._trove do
+		trove:Destroy()
+	end
+	table.clear(self._models)
+	table.clear(self._trove)
+	table.clear(self._markers)
+
+	self._affordableSaid = {}
+	self._unlockPressedAt = nil
+	self._quietUntil = os.clock() + JOIN_QUIET
+
+	-- Set up again: the markers there are (their set-ups deferred, as
+	-- observeTag's are), and at once those drawn on their building with none
+	-- -- a marker turning up for one of them takes its place (_observeMarkers)
+	self._stopMarkers = self:_observeMarkers()
+	for name in ON_MODEL do
+		self:_withoutMarker(name)
+	end
+end
+
+function TycoonController:onStart()
+	self._stopMarkers = self:_observeMarkers()
 
 	-- Those drawn on their building need no marker: set up on their own,
 	-- once whatever markers there are have had their moment to arrive
@@ -754,6 +865,18 @@ function TycoonController:onStart()
 			self:_withoutMarker(name)
 		end
 	end)
+
+	-- The Cutscene place: everything set up again as its cutscene, with every
+	-- building at its top, gives way to the tutorial (_rebuild)
+	if OnboardingPhase.isCutscene() then
+		local rebuilt = false
+		OnboardingPhase.changed(function(phase)
+			if not rebuilt and phase ~= OnboardingPhase.CUTSCENE then
+				rebuilt = true
+				self:_rebuild()
+			end
+		end)
+	end
 
 	-- A level-up starting or finishing darkens a panel's button or lights it
 	UpgradeLock.Changed:Connect(function()

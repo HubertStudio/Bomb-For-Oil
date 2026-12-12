@@ -8,6 +8,8 @@ local lerp = shared("lerp")
 -- goes on top of (first person is narrower than zoomed out)
 local CameraFovController = shared("CameraFovController")
 local isThirdPerson = shared("isThirdPerson")
+-- The kick and its settling on the world's clock: slowed in slow motion
+local worldClock = shared("worldClock")
 
 local camera = Workspace.CurrentCamera
 
@@ -80,6 +82,8 @@ local function remaining(fromHome: number, pushed: number): number
 end
 
 local function onRenderStepped(deltaTime: number)
+	deltaTime *= worldClock.scale()
+
 	-- Zoomed out, the camera is never kicked (CameraRecoiler.recoil), and a kick
 	-- or recovery still under way when it zoomed out is dropped rather than
 	-- carried on over the shoulder

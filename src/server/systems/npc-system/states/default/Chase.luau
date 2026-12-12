@@ -241,6 +241,14 @@ function State:update(_, _, _, dt: number)
 		self._defenceTimer -= DEFENCE_SCAN_INTERVAL
 	end
 
+	-- The cutscene's zombies (NPCService, customData.cutscene): every one is
+	-- after the player, whatever its type -- a Tank and a bomber too, which
+	-- elsewhere go for the buildings
+	if context.npcData.cutscene then
+		self:_chasePlayer(pos, dt, range, bomberLike, scanDue)
+		return
+	end
+
 	-- A tower this NPC has already committed to, while it still stands. Dropped
 	-- the moment it does not, so a wave that has just finished one turns straight
 	-- back to the player rather than walking at rubble.
@@ -466,6 +474,56 @@ function State:update(_, _, _, dt: number)
 			npcSystem:RequestStateChange(entity, "Attack")
 			return
 		end
+	end
+
+	self:_walkToward(pos, goalPos, dt, true)
+end
+
+--[=[
+	The cutscene's chase (customData.cutscene): the nearest player, re-picked
+	every update, and nothing else -- not the oil tank, not a tower shooting
+	at it. But a wall it has run into comes first -- a fence on the grid, say:
+	whoever it is after is not reachable through it. Contact rather than
+	attack range: Attack stays on it until it comes down, then hands it back
+	to the chase. Close enough to attack is as close as Attack holds it to --
+	a bomber's PlayerMinDistance where it has one, anyone else's Range -- or
+	the two would hand it back and forth without it ever moving.
+]=]
+function State:_chasePlayer(pos: Vector3, dt: number, range: number, bomberLike: boolean, scanDue: boolean)
+	local context = self.context
+	local world = context.world
+	local npcSystem = context.npcSystem
+	local entity = context.entity
+	local comps = npcSystem:GetComponents()
+
+	if scanDue then
+		local touching = npcSystem:GetNearestDefence(pos, WALL_CONTACT_DISTANCE)
+		if touching and (touching:GetAttribute("Hitpoints") or 0) > 0 then
+			npcSystem:RequestStateChange(entity, "Attack", touching)
+			return
+		end
+	end
+
+	local target, distToTarget = npcSystem:GetNearestCharacter(pos)
+	if not target then
+		-- Nobody to chase -- every player dead or gone. Hold position and try
+		-- again next update rather than dropping to Idle.
+		world:set(entity, comps.Target, nil)
+		npcSystem:SetFocus(entity, nil)
+		return
+	end
+
+	world:set(entity, comps.Target, target)
+	npcSystem:SetFocus(entity, nil)
+
+	-- Where they stood at this tick's refresh, not an engine read per NPC
+	local goalPos = npcSystem:GetCharacterPosition(target) or target.PrimaryPart.Position
+
+	local playerMin = context.npcData.playerMinDistance
+	local reach = if bomberLike and type(playerMin) == "number" then playerMin else range
+	if distToTarget <= reach then
+		npcSystem:RequestStateChange(entity, "Attack")
+		return
 	end
 
 	self:_walkToward(pos, goalPos, dt, true)

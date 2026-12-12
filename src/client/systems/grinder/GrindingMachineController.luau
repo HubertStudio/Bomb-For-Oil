@@ -277,7 +277,24 @@ function GrindingMachineController:onStart()
 	end)
 
 	increaseGrindingMachineModel:On(function(level)
+		local down = level < self._level
 		self._level = level
+
+		-- Down a level: the Cutscene place's top grinder put back for the
+		-- tutorial, under the switch's black
+		-- (GrindingMachineService:ResetForTutorial) -- the new one straight
+		-- in, no level-up played
+		if down then
+			if self._serverModel then
+				if self._model then
+					self._model:Destroy()
+					self._model = nil
+				end
+				self:_spawnGrindingMachineModel()
+				self:_updatePrompt()
+			end
+			return
+		end
 
 		-- The prompt follows the model inside here, after the swap animation --
 		-- calling it from this side would land while the old machine is still

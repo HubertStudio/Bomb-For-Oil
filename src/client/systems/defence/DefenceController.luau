@@ -45,6 +45,11 @@ local LocalPlayer = Players.LocalPlayer
 -- Defence attribute says, in seconds: the reply does not always arrive
 local REBUY_SETTLE_TIME = 2
 
+-- Local-only player attribute: true while the Drop button is held back -- not
+-- shown, and its X key selling nothing -- by the tutorial, till the first
+-- fences are all down (TutorialController). The X key still calls a line off.
+local DROP_HELD_ATTRIBUTE = "DefenceDropHeld"
+
 -- How long the local player's carry may be on the server with nothing over
 -- their head here before it is built anyway, in seconds (_recarry): whatever
 -- picked it up builds it well within this, unless its reply went missing
@@ -709,10 +714,15 @@ function DefenceController:onStart()
 
 		-- No Drop for a carry that cannot be dropped -- a tesla tower lifted
 		-- back off the grid has to be placed again, not sold. The server sets
-		-- DefenceNoDrop on the player for exactly that carry.
+		-- DefenceNoDrop on the player for exactly that carry. Nor while the
+		-- tutorial holds it back (DROP_HELD_ATTRIBUTE).
 		local carrying = false
 		local function refreshDrop()
-			dropButton.setVisible(carrying and not LocalPlayer:GetAttribute("DefenceNoDrop"))
+			dropButton.setVisible(
+				carrying
+					and not LocalPlayer:GetAttribute("DefenceNoDrop")
+					and not LocalPlayer:GetAttribute(DROP_HELD_ATTRIBUTE)
+			)
 		end
 		self._defenceUI = {
 			setCarrying = function(value: boolean)
@@ -722,6 +732,7 @@ function DefenceController:onStart()
 		}
 		refreshDrop()
 		LocalPlayer:GetAttributeChangedSignal("DefenceNoDrop"):Connect(refreshDrop)
+		LocalPlayer:GetAttributeChangedSignal(DROP_HELD_ATTRIBUTE):Connect(refreshDrop)
 
 		-- "SELL FOR $30", from what the server says dropping this carry pays. No
 		-- value (a tesla tower going back to its stock, a totem) is a plain
@@ -761,6 +772,10 @@ function DefenceController:onStart()
 			-- A line of them being dragged out or going down: the key calls
 			-- that off instead (placementPreview), and the defence stays
 			if placementPreview.lining() then
+				return
+			end
+			-- Held back by the tutorial, with the button (DROP_HELD_ATTRIBUTE)
+			if LocalPlayer:GetAttribute(DROP_HELD_ATTRIBUTE) then
 				return
 			end
 			if dropButton.Button.Visible then

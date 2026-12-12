@@ -110,10 +110,7 @@ function BonesService:onInit()
 	Users:onReady(function(player)
 		local rawPlayer = player:getInstance()
 		-- Every run starts with none: bones are earned from zombies at night
-		
-		
 		self:_setBones(rawPlayer, 0)
-	
 	end)
 
 	Users:onLeaving(function(player)

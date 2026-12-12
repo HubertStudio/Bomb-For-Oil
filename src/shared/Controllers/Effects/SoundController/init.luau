@@ -137,6 +137,28 @@ function SoundController:SetMuted(category: string, mute: boolean, seconds: numb
 	applyVolume(category, seconds)
 end
 
+-- Whether every sound is silenced (Hush)
+local hushed = false
+
+--[=[
+	Every sound silenced, or given back: the Music and every SFX category muted
+	(SetMuted), given back over `seconds` when given -- and the blaster's own
+	sounds, which play through the Audio busses rather than a group, held back
+	while it lasts (playSoundFromSource asks IsHushed). For the Cutscene
+	place's cutscene (CutsceneController).
+]=]
+function SoundController:Hush(hush: boolean, seconds: number?)
+	hushed = hush
+	self:SetMuted("Music", hush, seconds)
+	for _, category in self.SFX do
+		self:SetMuted(category, hush, seconds)
+	end
+end
+
+function SoundController:IsHushed(): boolean
+	return hushed
+end
+
 -- A new Sound for a SoundCatalog entry, of one of its variants: the `index`th,
 -- or one picked at random
 local function fromCatalog(entry, index: number?): Sound
@@ -145,6 +167,12 @@ local function fromCatalog(entry, index: number?): Sound
 	sound.SoundId = variant.Id
 	sound.Volume = variant.Volume
 	sound.Looped = entry.Looped
+	-- An opening played once, and from then on only this stretch over and over
+	-- (catalog.json's loopFrom)
+	if variant.LoopRegion then
+		sound.PlaybackRegionsEnabled = true
+		sound.LoopRegion = NumberRange.new(variant.LoopRegion[1], variant.LoopRegion[2])
+	end
 	if entry.RollOff then
 		sound.RollOffMinDistance = entry.RollOff[1]
 		sound.RollOffMaxDistance = entry.RollOff[2]
@@ -473,12 +501,20 @@ end
 	second function handed back is called -- for a loop that has to be heard
 	the moment something happens, long since loaded by then (the pour into a
 	barrel, as the stream shows).
+
+	`options.throughMute`: heard even while its category is muted, at the
+	volume its category would give it, as Play's -- the tutorial's slow
+	motion, which mutes everything else. `options.from`: seconds into its
+	recording it starts at, what comes before left out -- the slow motion's
+	heartbeat, again, without the breath it opens on.
 ]=]
 function SoundController:Loop(soundName: string, source: Instance | Vector3, options: {
 	volume: number?,
 	fadeIn: number?,
 	fadeOut: number?,
 	cued: boolean?,
+	throughMute: boolean?,
+	from: number?,
 }?): (() -> (), () -> ())
 	local opts = options or {}
 
@@ -497,12 +533,25 @@ function SoundController:Loop(soundName: string, source: Instance | Vector3, opt
 	if opts.volume then
 		sound.Volume *= opts.volume
 	end
+	if opts.throughMute and sound.SoundGroup then
+		-- Out of its group, which a mute silences, at the volume the group would
+		-- otherwise give it
+		sound.Volume *= self:GetVolume(sound.SoundGroup.Name)
+		sound.SoundGroup = nil
+	end
 	local volume = sound.Volume
 	if fadeIn > 0 or opts.cued then
 		sound.Volume = 0
 	end
 	handler:SetLooped(true):SetSource(holder or source)
 	sound:Play()
+	if opts.from then
+		-- Once it has loaded: a position set before then is not kept
+		local from = opts.from
+		whenLoaded(sound, function()
+			sound.TimePosition = from
+		end)
+	end
 
 	local stopped = false
 	local swelled = false

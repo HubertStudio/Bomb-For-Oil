@@ -62,7 +62,19 @@ local function strikethrough(text: string): string
 	return (text:gsub(".", "%0\u{0336}"))
 end
 
--- "$100" normally; "$̶1̶0̶0̶ $60" when the engineer's discount applies
+-- What picking up `name` costs this player now, with its full price for the
+-- label: nothing while free ones are left (defencePrice.free), which go
+-- first. Nil for one with no dollar price.
+local function pickupPrice(name: string): (number?, number?)
+	local fullPrice, price = defencePrice.of(name)
+	if price and defencePrice.free(name) > 0 then
+		return fullPrice, 0
+	end
+	return fullPrice, price
+end
+
+-- "$100" normally; "$̶1̶0̶0̶ $60" when the engineer's discount applies, and
+-- "$̶1̶0̶0̶ Free" for a free one
 local function priceLabel(fullPrice: number, price: number): string
 	if price < fullPrice then
 		return ("%s %s"):format(strikethrough(formatPrice(fullPrice)), formatPrice(price))
@@ -154,7 +166,7 @@ return function()
 
 		if levelAttribute then
 			local function refreshPrice()
-				local fullPrice, price = defencePrice.of(model.Name)
+				local fullPrice, price = pickupPrice(model.Name)
 				prompt.ActionText = if fullPrice and price
 					then ("%s (%s)"):format(baseAction, priceLabel(fullPrice, price))
 					else baseAction
@@ -163,6 +175,11 @@ return function()
 			refreshPrice()
 
 			table.insert(priceConnections, workspace:GetAttributeChangedSignal(levelAttribute):Connect(refreshPrice))
+			-- The free ones running out, or given
+			table.insert(
+				priceConnections,
+				workspace:GetAttributeChangedSignal(defencePrice.freeAttribute(model.Name)):Connect(refreshPrice)
+			)
 			table.insert(priceConnections, LocalPlayer:GetAttributeChangedSignal("Class"):Connect(refreshPrice))
 			table.insert(priceConnections, LocalPlayer:GetAttributeChangedSignal("ClassEffect"):Connect(refreshPrice))
 		end
@@ -179,7 +196,7 @@ return function()
 			-- The money is everyone's and on show (Dollars), so a pickup that
 			-- cannot be paid for is said here rather than asked about
 			if levelAttribute then
-				local _, price = defencePrice.of(model.Name)
+				local _, price = pickupPrice(model.Name)
 				local dollars = workspace:GetAttribute("Dollars") or 0
 				if price and price > 0 and dollars < price then
 					notifyError(("Not enough money! It costs $%s."):format(DefenceController.FormatDollars(price)))

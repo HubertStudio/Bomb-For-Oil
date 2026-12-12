@@ -45,6 +45,21 @@ local FADE_TO = 1
 -- concentrates it; larger spreads it back out toward a flat grid.
 local FADE_RADIUS_CELLS = 14
 
+--[=[
+	THE POOL, the tutorial's way of drawing it (setPool): no deck shown, and
+	only a small round pool of the grid round the aimed cell, `poolRadius`
+	cells across each way, fading out evenly every way from it. Drawn in
+	segments a cell long rather than lines across the window -- a line can
+	only carry one see-through, so a tight fade over whole lines leaves a few
+	long streaks across the platform -- each as see-through as its middle is
+	far from the aimed cell, rounding off at the edge by POOL_CURVE. The pool
+	moves with the aim, so each segment's fade never changes: only where it is.
+]=]
+local poolRadius: number? = nil
+local POOL_CURVE = 1.6
+-- Where a segment waits while it is off the grid's edge
+local HIDDEN = CFrame.new(0, 10000, 0)
+
 -- Shape of the falloff across that radius. Near 1 it is a straight ramp; above
 -- it the grid stays crisp around the cursor and drops off a cliff further out;
 -- below it the drop starts immediately and levels off, which is what makes the
@@ -154,6 +169,14 @@ function gridOverlay.new()
 	self._surfacePart = nil
 	self._surfaceTransparency = nil
 
+	-- The pool's segments, when it is drawn as one (see the pool) --
+	-- { part, cross, along } each, offsets in cells from the aimed cell -- what
+	-- they are moved with, and the pool's radius as built (nil for lines)
+	self._segments = {}
+	self._moveParts = {}
+	self._moveCFrames = {}
+	self._builtPool = nil
+
 	-- Built once and moved, rather than created and destroyed per cell as the
 	-- cursor travels
 	self._highlight = makePart("Cell")
@@ -171,6 +194,11 @@ function gridOverlay:_clearLines()
 	table.clear(self._lines)
 	table.clear(self._linesX)
 	table.clear(self._linesZ)
+	for _, segment in self._segments do
+		segment.part:Destroy()
+	end
+	table.clear(self._segments)
+	self._builtPool = nil
 
 	self._windowCellX = nil
 	self._windowCellZ = nil
@@ -226,6 +254,10 @@ end
 	that turns with it rather than one aligned to the world axes.
 ]=]
 function gridOverlay:_build(surface: Instance)
+	-- Drawn the way it is drawn now, the pool or lines -- even should it give
+	-- up below, so it is not tried again every frame (Update)
+	self._builtPool = poolRadius
+
 	local surfaceCFrame, surfaceSize = PlacementGrid.getSurfaceFrame(surface)
 	if not surfaceCFrame then
 		return
@@ -239,6 +271,12 @@ function gridOverlay:_build(surface: Instance)
 			("gridOverlay: %s is %.1f x %.1f, too small to hold a %d stud cell")
 				:format(surface.Name, surfaceSize.X, surfaceSize.Z, cell)
 		)
+		return
+	end
+
+	-- The tutorial's small pool, and nothing else -- no deck (see the pool)
+	if poolRadius then
+		self:_buildPool(surfaceCFrame, surfaceSize, countX, countZ, originX, originZ)
 		return
 	end
 
@@ -297,6 +335,92 @@ function gridOverlay:_build(surface: Instance)
 	self:_revealSurface(surface)
 end
 
+-- How see-through a pool segment is whose middle lies `distance` cells from
+-- the aimed cell's middle; FADE_TO from the pool's edge out
+local function poolFade(distance: number, radius: number): number
+	local t = math.clamp(distance / radius, 0, 1)
+	return LINE_TRANSPARENCY + (FADE_TO - LINE_TRANSPARENCY) * t ^ POOL_CURVE
+end
+
+--[=[
+	The pool's segments, made once (see the pool): every cell-long stretch of
+	the boundaries round the aimed cell whose middle is within the pool, each
+	as see-through as it is far out -- `cross` cells across from the aimed
+	cell's low corner, the boundary it lies on, and `along` the cell it runs
+	beside.
+]=]
+function gridOverlay:_buildPool(
+	surfaceCFrame: CFrame,
+	surfaceSize: Vector3,
+	countX: number,
+	countZ: number,
+	originX: number,
+	originZ: number
+)
+	local radius = poolRadius :: number
+	local cell = PlacementGrid.CELL_SIZE
+	self._cell = cell
+	self._countX, self._countZ = countX, countZ
+	self._originX, self._originZ = originX, originZ
+	self._surfaceCFrame = surfaceCFrame
+	self._lineY = surfaceSize.Y / 2 + LIFT + LINE_HEIGHT / 2
+
+	local reach = math.ceil(radius)
+	for cross = -reach, reach + 1 do
+		for along = -reach, reach do
+			-- The middle of the aimed cell is half a cell in from its low corner
+			local distance = math.sqrt((cross - 0.5) ^ 2 + along ^ 2)
+			if distance >= radius then
+				continue
+			end
+			for _, runsAlongZ in { true, false } do
+				local part = makePart(if runsAlongZ then "PoolX" else "PoolZ")
+				part.Color = LINE_COLOR
+				part.Transparency = poolFade(distance, radius)
+				part.Size = if runsAlongZ
+					then Vector3.new(LINE_WIDTH, LINE_HEIGHT, cell)
+					else Vector3.new(cell, LINE_HEIGHT, LINE_WIDTH)
+				part.CFrame = HIDDEN
+				part.Parent = self._folder
+				table.insert(self._segments, { part = part, cross = cross, along = along, runsAlongZ = runsAlongZ })
+			end
+		end
+	end
+
+	self:_slide(math.floor(countX / 2), math.floor(countZ / 2))
+end
+
+-- The pool round cell (centreX, centreZ): every segment moved to its place
+-- by it, or out of sight where that is off the grid
+function gridOverlay:_slidePool(centreX: number, centreZ: number)
+	local cell = self._cell
+	local y = self._lineY
+	local parts, cframes = self._moveParts, self._moveCFrames
+	table.clear(parts)
+	table.clear(cframes)
+	for _, segment in self._segments do
+		-- Along Z, the boundary is across X; along X, across Z
+		local boundaryX = if segment.runsAlongZ then centreX + segment.cross else centreX + segment.along
+		local boundaryZ = if segment.runsAlongZ then centreZ + segment.along else centreZ + segment.cross
+		local onGrid
+		local x, z
+		if segment.runsAlongZ then
+			onGrid = boundaryX >= 0 and boundaryX <= self._countX and boundaryZ >= 0 and boundaryZ < self._countZ
+			x = self._originX + boundaryX * cell
+			z = self._originZ + (boundaryZ + 0.5) * cell
+		else
+			onGrid = boundaryZ >= 0 and boundaryZ <= self._countZ and boundaryX >= 0 and boundaryX < self._countX
+			x = self._originX + (boundaryX + 0.5) * cell
+			z = self._originZ + boundaryZ * cell
+		end
+		table.insert(parts, segment.part)
+		table.insert(cframes, if onGrid then self._surfaceCFrame * CFrame.new(x, y, z) else HIDDEN)
+	end
+	if #parts > 0 then
+		workspace:BulkMoveTo(parts, cframes, Enum.BulkMoveMode.FireCFrameChanged)
+	end
+end
+
 --[=[
 	Moves the window so it is centred on the cell being aimed at.
 
@@ -321,6 +445,12 @@ function gridOverlay:_slide(centreX: number, centreZ: number)
 	end
 
 	self._focusX, self._focusZ = centreX, centreZ
+
+	-- The tutorial's pool, moved with it (see the pool)
+	if self._builtPool then
+		self:_slidePool(centreX, centreZ)
+		return
+	end
 
 	local windowX, windowZ = self._windowX, self._windowZ
 
@@ -387,10 +517,11 @@ end
 	Shows the grid for `surface`, or hides it when there is none.
 
 	Rebuilding is keyed on the surface changing: the cursor crosses hundreds of
-	cells on one platform, and none of those need the lines made again.
+	cells on one platform, and none of those need the lines made again -- or
+	on the pool coming or going (setPool), to draw it the other way.
 ]=]
 function gridOverlay:Update(surface: Instance?)
-	if surface == self._surface then
+	if surface == self._surface and (surface == nil or self._builtPool == poolRadius) then
 		return
 	end
 
@@ -476,6 +607,16 @@ gridOverlay.BLOCKED_COLOR = BLOCKED_COLOR
 gridOverlay.HIGHLIGHT_TRANSPARENCY = HIGHLIGHT_TRANSPARENCY
 gridOverlay.HIGHLIGHT_HEIGHT = LINE_HEIGHT
 gridOverlay.LIFT = LIFT
+
+--[=[
+	The grid drawn as a small pool round the aim, `cells` across each way and
+	no deck under it (see the pool) -- the tutorial's -- or, for nil, as it
+	usually is. For every grid from here on; one already up is drawn again
+	the new way at its next Update.
+]=]
+function gridOverlay.setPool(cells: number?)
+	poolRadius = cells
+end
 
 -- Fills the highlighted cells red when they cannot be built on, back to the
 -- usual colour when they can -- so the cell says what the preview says

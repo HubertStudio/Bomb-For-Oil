@@ -51,6 +51,11 @@ local SoundFades: { [string]: Fade } = {
 	BombermanFuse = { In = 0.3, Out = 0.25 },
 	-- Creeping in as health runs low, and ebbing away once healed
 	LowHealthHeartbeat = { In = 1, Out = 1.5 },
+	-- The tutorial's slow motion: its breath eased in as time slows, quick
+	-- enough to be heard whole -- it peaks 0.3 s in -- as the rest glides
+	-- away under it; the heartbeat ebbing away as time comes back, while the
+	-- rest glides back
+	SlowMotion = { In = 0.25, Out = 1.2 },
 
 	-- Ambience that starts part way in and is cut off still loud: 12 dB and
 	-- 14 dB under their loudest at the very end

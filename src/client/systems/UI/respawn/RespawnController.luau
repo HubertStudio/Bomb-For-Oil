@@ -26,6 +26,8 @@
 	           new game with the same teammates ("PLAY AGAIN 1/3": 1 agreed,
 	           3 still in the server; pressed again it takes the vote back;
 	           when everyone agrees the server sends them all), or LOBBY.
+	           In the Cutscene place LOBBY alone, the words saying so: no
+	           playing again there, its one way out the Lobby (ONBOARDING).
 
 	A dock turns into the window the moment the last teammate falls, and
 	back the moment one of them is on their feet again.
@@ -79,6 +81,7 @@ local SoundController = shared("SoundController")
 local RespawnProducts = shared("RespawnProducts")
 local TicketRewardConfig = shared("TicketRewardConfig")
 local isGunTool = shared("isGunTool")
+local OnboardingPhase = shared("OnboardingPhase")
 
 local ns = Net.Client("Gameplay")
 local showRespawn = ns:Event("ShowRespawn")
@@ -123,6 +126,17 @@ local BODY_TANK_SPENT =
 	"The zombies destroyed the oil tank, and all %d rebuilds are used. Start over, or go back to the lobby."
 local BODY_DOWN = "Nobody is left standing. Respawn to fight on, or start over."
 local BODY_DOWN_SPENT = "Nobody is left standing, and your %d respawns are used. Start over, or go back to the lobby."
+
+-- The Cutscene place (OnboardingPhase): no PLAY AGAIN on its window, its one way out the Lobby (the user, 12-09:
+-- "from cutscene place he can go only to lobby"; GameplayService refuses the vote there), and its words send the
+-- player there rather than to start over
+local ONBOARDING = OnboardingPhase.get() ~= nil
+if ONBOARDING then
+	BODY_TANK = "The zombies destroyed the oil tank. Rebuild it and fight on, or go back to the lobby."
+	BODY_TANK_SPENT = "The zombies destroyed the oil tank, and all %d rebuilds are used. Go back to the lobby."
+	BODY_DOWN = "Nobody is left standing. Respawn to fight on, or go back to the lobby."
+	BODY_DOWN_SPENT = "Nobody is left standing, and your %d respawns are used. Go back to the lobby."
+end
 
 -- The window's Tickets line (the user, 11-21: "show the amount at the end, on
 -- the end game frame, do some little cute animation on the number growing"):
@@ -293,18 +307,26 @@ function RespawnController:_build()
 		end,
 	})
 	rebuild.ZIndex = 6
-	local playAgain = UiBuild.button(content, { x = cw / 2 - 8, y = 352, w = 268, h = 54, ax = 1, ay = 0.5 }, {
-		name = "PlayAgain",
-		style = "Green",
-		text = "PLAY AGAIN",
-		size = 19,
-		glyph = "g_user",
-		onClick = function()
-			self:_votePlayAgain()
-		end,
-	})
-	playAgain.ZIndex = 6
-	local lobby = UiBuild.button(content, { x = cw / 2 + 8, y = 352, w = 210, h = 54, ax = 0, ay = 0.5 }, {
+	-- Not in the Cutscene place (ONBOARDING): LOBBY alone there, in the middle
+	local playAgain = if ONBOARDING
+		then nil
+		else UiBuild.button(content, { x = cw / 2 - 8, y = 352, w = 268, h = 54, ax = 1, ay = 0.5 }, {
+			name = "PlayAgain",
+			style = "Green",
+			text = "PLAY AGAIN",
+			size = 19,
+			glyph = "g_user",
+			onClick = function()
+				self:_votePlayAgain()
+			end,
+		})
+	if playAgain then
+		playAgain.ZIndex = 6
+	end
+	local lobbyRect = if ONBOARDING
+		then { x = cw / 2, y = 352, w = 210, h = 54, ax = 0.5, ay = 0.5 }
+		else { x = cw / 2 + 8, y = 352, w = 210, h = 54, ax = 0, ay = 0.5 }
+	local lobby = UiBuild.button(content, lobbyRect, {
 		name = "Lobby",
 		style = "Dark",
 		text = "LOBBY",

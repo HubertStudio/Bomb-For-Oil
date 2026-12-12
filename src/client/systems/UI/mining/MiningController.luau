@@ -13,6 +13,8 @@ local Observers = shared("Observers")
 local PromptSetup = shared("PromptSetup")
 local Trove = shared("Trove")
 local Signal = shared("Signal")
+local propLift = shared("propLift")
+local OnboardingPhase = shared("OnboardingPhase")
 local Net = shared("Net")
 local LocalPlayer = Players.LocalPlayer
 
@@ -243,6 +245,15 @@ local MINE_HEADROOM = 10
 -- What the Go To Base button says (the X key is shown on it beside the words)
 local BASE_BUTTON_TEXT = "BACK TO BASE"
 local RNG = Random.new()
+
+-- On the workspace while the tutorial holds the hose on its pocket
+-- (TutorialService): no Disconnect offered on the hose then -- the
+-- pocket's prompt only ever connects
+local HOSE_LOCK_ATTRIBUTE = "TutorialLockHose"
+
+local function hoseHeld(): boolean
+	return workspace:GetAttribute(HOSE_LOCK_ATTRIBUTE) == true
+end
 
 local MiningController = {
 	_character = nil,
@@ -1230,6 +1241,13 @@ function MiningController:_buildHoseSet(drill: number, tier: number, shown: numb
 	if not target or hoseMarkers[drill] ~= marker then
 		return nil
 	end
+	-- The count moved on to another machine while this one was waited on: not
+	-- built, so builds started one after another never leave an older one
+	-- standing (the Cutscene place's server buys every level as it starts)
+	local current = self._hoseAmount[drill]
+	if current and hoseTier(current) ~= tier then
+		return nil
+	end
 
 	local model = template:Clone()
 	for _, part in model:GetDescendants() do
@@ -1237,7 +1255,8 @@ function MiningController:_buildHoseSet(drill: number, tier: number, shown: numb
 			part.Anchored = true
 		end
 	end
-	model:PivotTo(placeOnMarker(template, target))
+	-- Out of the Cutscene place's cutscene's way while it plays (propLift)
+	model:PivotTo(placeOnMarker(template, target) + propLift.offset)
 	showHoses(model, shown)
 
 	local previous = builtSets[drill]
@@ -1332,6 +1351,12 @@ function MiningController:_refreshPocketPrompt(id)
 end
 
 function MiningController:RequestDisconnect(id)
+	-- Held on through the tutorial: nothing offers this then (hoseHeld), and
+	-- the server would refuse it
+	if hoseHeld() then
+		return
+	end
+
 	-- Its sound on the press rather than on the server's answer, a round trip
 	-- on: the prompt only offers this with a hose on the pocket
 	shared("SoundController"):Play("PipeDisconnect", nil, { gap = 0.3 })
@@ -1362,9 +1387,10 @@ end
 
 --[=[
 	A Disconnect prompt on each numbered hose of every drill's set, there only
-	while that hose runs to a pocket: the one way a hose is taken off, from its
-	own end -- the pocket's prompt only connects. Each hose is its own target
-	for the look highlight, rather than the whole set.
+	while that hose runs to a pocket, and the tutorial is not holding it on
+	(hoseHeld): the one way a hose is taken off, from its own end -- the
+	pocket's prompt only connects. Each hose is its own target for the look
+	highlight, rather than the whole set.
 ]=]
 function MiningController:_watchHoses()
 	-- [hose key] = its prompt
@@ -1372,9 +1398,9 @@ function MiningController:_watchHoses()
 
 	local function refresh()
 		for key, prompt in prompts do
-			local connected = self:_pocketOnHose(key) ~= nil
-			if prompt.Enabled ~= connected then
-				prompt.Enabled = connected
+			local offered = self:_pocketOnHose(key) ~= nil and not hoseHeld()
+			if prompt.Enabled ~= offered then
+				prompt.Enabled = offered
 			end
 		end
 	end
@@ -1449,8 +1475,9 @@ function MiningController:_watchHoses()
 		end)
 	end
 
-	-- A hose connected or taken off, from either end
+	-- A hose connected or taken off, from either end -- or held on, or let go
 	self.onPipesChanged:Connect(refresh)
+	workspace:GetAttributeChangedSignal(HOSE_LOCK_ATTRIBUTE):Connect(refresh)
 end
 
 --[=[
@@ -1521,6 +1548,11 @@ function MiningController:onInit()
 		-- there wherever the look reaches its face from -- a big pocket's middle
 		-- is far behind it (PromptSetup's ProximityAdder, on the prompt)
 		ProximityPrompt:SetAttribute("ProximityAdder", model:GetExtentsSize().Magnitude / 2)
+		-- Connected by the click itself, no hold -- a finger's by a tap -- with
+		-- the hands empty too, not only with the bomb in them (the user, 12-10:
+		-- "petrol pockets should be one tap to connect even if you have nothing
+		-- equipped"; PromptHighlightController's PressOnClick)
+		ProximityPrompt:SetAttribute("PressOnClick", true)
 		PromptSetup.apply(ProximityPrompt)
 
 		-- What pressing it does: hook a hose up -- and that only. Taking one off
@@ -1737,6 +1769,17 @@ function MiningController:_watchMineZone()
 end
 
 function MiningController:onStart()
+	-- The hose machines standing moved with the Cutscene place's lift
+	-- (propLift): up out of the cutscene's way as it starts, back down where
+	-- they were built as it ends
+	propLift.changed:Connect(function(delta: Vector3)
+		for _, model in builtSets do
+			if model.Parent then
+				model:PivotTo(model:GetPivot() + delta)
+			end
+		end
+	end)
+
 	self:_watchHoses()
 	self:_showHosesRate()
 	local trove = Trove.new()
@@ -1749,10 +1792,26 @@ function MiningController:onStart()
 		return self._inMine == true and char ~= nil and char.Parent ~= nil
 	end
 
-	-- Back up to a random spot on the spawn
-	local function goToBase()
+	-- Where the tutorial's zombies come from (TutorialService's spawn pad), if
+	-- the place has one: what the night's start turns the player to face
+	local function zombieSide(): Vector3?
+		local pad = game:GetService("CollectionService"):GetTagged("TutorialZombieSpawn")[1]
+		if pad and pad:IsA("BasePart") then
+			return pad.Position
+		end
+		if pad and pad:IsA("Model") then
+			return pad:GetPivot().Position
+		end
+		return nil
+	end
+
+	-- Back up to a random spot on the spawn. `untracked`: not the To Base
+	-- button's doing, so not counted as it (the night's start, below).
+	-- `facing`: from anywhere, not only the mine, turned -- and the camera with
+	-- it -- to look that way
+	local function goToBase(untracked: boolean?, facing: Vector3?)
 		local char = self._character
-		if not char or not inMine() then
+		if not char or not char.Parent or (facing == nil and not inMine()) then
 			return
 		end
 		local SpawnLocation = findSpawn()
@@ -1765,8 +1824,68 @@ function MiningController:onStart()
 		local x = SpawnLocation.Position.X + RNG:NextNumber(-halfX, halfX)
 		local z = SpawnLocation.Position.Z + RNG:NextNumber(-halfZ, halfZ)
 		local y = SpawnLocation.Position.Y + SpawnLocation.Size.Y / 2 + 3
-		char:PivotTo(CFrame.new(x, y, z))
+		-- The bomb put away on the way up: no use for it at base, and the
+		-- hands empty for the tank (the user, 12-10: "when you go back to base,
+		-- unequip the bomb")
+		local tool = char:FindFirstChildOfClass("Tool")
+		local humanoid = char:FindFirstChildOfClass("Humanoid")
+		if tool and tool:GetAttribute("IsBomb") and humanoid then
+			humanoid:UnequipTools()
+		end
+		local at = Vector3.new(x, y, z)
+		local look = if facing then (facing - at) * Vector3.new(1, 0, 1) else nil
+		if look and look.Magnitude > 0.1 then
+			look = look.Unit
+			char:PivotTo(CFrame.lookAt(at, at + look))
+			-- The camera behind them, looking the same way, as far out as it was
+			local camera = workspace.CurrentCamera
+			if camera then
+				local away = math.max((camera.CFrame.Position - camera.Focus.Position).Magnitude, 0.5)
+				local eye = at + Vector3.new(0, 1.5, 0)
+				local tilt = math.rad(15)
+				local from = eye - look * away * math.cos(tilt) + Vector3.new(0, away * math.sin(tilt), 0)
+				camera.CFrame = CFrame.lookAt(from, eye)
+			end
+		else
+			char:PivotTo(CFrame.new(at))
+		end
+		-- The Cutscene place's analytics: the To Base button (or its X key) used
+		if untracked ~= true then
+			shared("FunnelClient").track("Button", "ToBase")
+		end
 	end
+
+	-- The night started, in the tutorial: up to base with it, as the To Base
+	-- button would (the user, 12-10: "if he is the mine and presses start
+	-- night (during tutorial phase, teleport him to the base (like he pressed
+	-- back to base))") -- from wherever they are, and turned to face where the
+	-- zombies come from (the user, 12-11: "once the player pressed start night,
+	-- teleport him to the base with the face forwarding the zombies part").
+	-- Once a night, as the sky turns.
+	local nightSeen = false
+	local function onDayNight()
+		local state = workspace:GetAttribute("DayNight")
+		local going = if state == "Transitioning" then workspace:GetAttribute("DayNightNext") else state
+		if going ~= "Night" then
+			nightSeen = false
+			return
+		end
+		if nightSeen then
+			return
+		end
+		nightSeen = true
+		if OnboardingPhase.isTutorial() and not isLocalPlayerDead() then
+			local side = zombieSide()
+			if side then
+				goToBase(true, side)
+			else
+				goToBase(true)
+			end
+		end
+	end
+	nightSeen = (workspace:GetAttribute("DayNight") == "Night")
+	trove:Connect(workspace:GetAttributeChangedSignal("DayNight"), onDayNight)
+	trove:Connect(workspace:GetAttributeChangedSignal("DayNightNext"), onDayNight)
 
 	-- The button, among the X key's actions under the world bar (GameHud):
 	-- the way home, in a deep forest green (Forest), with the key on it
@@ -1852,6 +1971,18 @@ function MiningController:onStart()
 
 		local before = self._hoseAmount[drill] or 0
 		local amount = (PipesConfig.Capacity[level] and PipesConfig.Capacity[level].amount) or PipesConfig.Init
+
+		-- No upgrade to play in the Cutscene place's cutscene -- every level
+		-- bought as its server starts (CutsceneService:_maxOut), and put back
+		-- for the tutorial under the switch's black -- nor for a count going
+		-- down: put up at once at the count the server has (NumberOfPipes)
+		if OnboardingPhase.isCutscene() or amount < before then
+			local count = tonumber(workspace:GetAttribute("NumberOfPipes" .. drill)) or amount
+			if count ~= self._hoseAmount[drill] then
+				self:_updateHoseVisibility(drill, count)
+			end
+			return
+		end
 		local old = hoseSet(drill)
 		local tier = hoseTier(amount)
 

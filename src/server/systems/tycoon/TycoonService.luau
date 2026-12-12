@@ -18,6 +18,8 @@ local SwitchConfig = shared("SwitchConfig")
 
 
 local DictionaryConfigTycoon = shared("DictionaryConfigTycoon")
+-- The Cutscene place's analytics: every upgrade bought
+local Funnels = shared("Funnels")
 
 local TycoonService = {
 	_buttons = {},
@@ -45,6 +47,7 @@ function TycoonService:handleUpgrade(user, id)
 
     if result then
         replicateUpgrade:FireExcept(user, result, id)
+        Funnels.tycoonUpgrade(user, id)
     end
 
     return result

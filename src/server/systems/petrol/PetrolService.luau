@@ -32,6 +32,12 @@ local CollectionService = game:GetService("CollectionService")
 -- (DrillController, MiningController): (drill, level)
 local increaseDrillModel = Net.Server("DrillsIncrease"):Event("IncreaseDrillModel")
 local increasePipeLevel = Net.Server("PipesIncrease"):Event("IncreasePipeLevel")
+-- On a player while the tutorial shows them the way to one more pipe, the
+-- first (TutorialService's _watchPipes): that one costs them nothing
+local FREE_PIPE_ATTRIBUTE = "TutorialFreePipe"
+-- The tank's level, on every client (PetrolController); the same event
+-- increaseTankStorage fires on an upgrade
+local increaseTankStorageModel = Net.Server("TankStorageIncrease"):Event("IncreaseTankStorage")
 -- A tycoon button revealed at runtime (TycoonController); the same namespace
 -- TycoonService opens
 local replicateUnlock = Net.Server("Tycoon"):Event("UnlockButton")
@@ -69,6 +75,11 @@ local PetrolService = {
 	-- Fired once, the moment the tank's hitpoints reach zero. The run is over at
 	-- that point; what happens next is not this service's business.
 	TankDestroyed = nil,
+	-- Fired (player, pocketId) when a player puts a hose on a pocket
+	PocketConnected = Signal.new(),
+	-- Fired (player, pocketId) when a player holds on a pocket with every hose
+	-- on one already, and none goes on it (TutorialService's pipes steps)
+	ConnectRefused = Signal.new(),
 
 	_pockets = {},
 	_activePockets = {},
@@ -171,18 +182,39 @@ function PetrolService:_upgradeDrill(): number | false
 	return self._drillLevel
 end
 
--- The hoses up a level -- one more out -- bought from the Pipes button
-function PetrolService:_upgradePipes(): number | false
+--[=[
+	What the hoses' next level costs `user`: its price (PipesConfig) -- or
+	nothing for the first, to one the tutorial is showing the way to it (the
+	user, 12-09: "you should make the first update of the hoses when showing
+	it to you, free"; FREE_PIPE_ATTRIBUTE).
+]=]
+function PetrolService:_pipePrice(user): number
+	local price = PipesConfig.Capacity[self._pipeLevel + 1].price
+	local player = if user then toPlayer(user) else nil
+	if
+		self._pipeLevel == 0
+		and typeof(player) == "Instance"
+		and player:GetAttribute(FREE_PIPE_ATTRIBUTE) == true
+	then
+		return 0
+	end
+	return price
+end
+
+-- The hoses up a level -- one more out -- bought from the Pipes button by `user`
+function PetrolService:_upgradePipes(user): number | false
 	if not canUpgradeTree(self._pipeLevel, self._pipeLevel + 1, PipesConfig.MaxLevel) then
 		return false
 	end
-	local price = PipesConfig.Capacity[self._pipeLevel + 1].price
+	local price = self:_pipePrice(user)
 	if price > DollarsService:GetDollars() then
 		return false
 	end
 
 	self._pipeLevel += 1
-	DollarsService:SpendDollars(price)
+	if price > 0 then
+		DollarsService:SpendDollars(price)
+	end
 	self:_publishHoses()
 	increasePipeLevel:FireAll(HOSE_SET, self._pipeLevel)
 	return self._pipeLevel
@@ -192,8 +224,8 @@ end
 PetrolService["UpgradeDrill" .. DRILL] = function(self)
 	return self:_upgradeDrill()
 end
-PetrolService["UpgradePipes" .. HOSE_SET] = function(self)
-	return self:_upgradePipes()
+PetrolService["UpgradePipes" .. HOSE_SET] = function(self, user)
+	return self:_upgradePipes(user)
 end
 
 local function GetPocketsFolder()
@@ -214,6 +246,15 @@ end
 -- Every hose out
 function PetrolService:GetNumberOfHoses()
 	return self:_hoses()
+end
+
+-- How many of them are on a pocket
+function PetrolService:HosesInUse(): number
+	local count = 0
+	for _ in self._hoseByPocket do
+		count += 1
+	end
+	return count
 end
 
 -- Where a pocket model is, and how far it reaches from there: the middle of
@@ -247,8 +288,12 @@ end
 	A pocket of `volumepockett` petrol at `position`, `sizepocket` times the
 	template's size -- or nil, nothing made, when it would overlap a pocket
 	already in the mine: never two one inside the other.
+
+	With `keep`, the one that must be there whatever (the tutorial's own,
+	TutorialService): the pockets it would overlap go instead. The mine's are
+	rolled as it starts, and may well be in before it.
 ]=]
-function PetrolService:SpawnPocket(position: Vector3, sizepocket, volumepockett)
+function PetrolService:SpawnPocket(position: Vector3, sizepocket, volumepockett, keep: boolean?)
 	local size = sizepocket
 	local volume = volumepockett
 
@@ -257,7 +302,13 @@ function PetrolService:SpawnPocket(position: Vector3, sizepocket, volumepockett)
 	model:ScaleTo(size)
 	model:PivotTo(CFrame.new(position))
 
-	if self:_overlappedPocket(model) then
+	if keep then
+		local overlapped = self:_overlappedPocket(model)
+		while overlapped do
+			self:DepleteAPocket(overlapped)
+			overlapped = self:_overlappedPocket(model)
+		end
+	elseif self:_overlappedPocket(model) then
 		model:Destroy()
 		return nil
 	end
@@ -283,6 +334,25 @@ function PetrolService:SpawnPocket(position: Vector3, sizepocket, volumepockett)
 
 	self._pockets[id] = pocket
 	return pocket
+end
+
+--[=[
+	Whether a blast at `position`, `radius` across, reaches any pocket: within
+	that of its middle, out to its widest side. For the tutorial, which takes
+	a blast reaching one for the oil found.
+]=]
+function PetrolService:IsPocketNear(position: Vector3, radius: number): boolean
+	for _, pocket in self._pockets do
+		local model = pocket._model
+		if model and model.Parent then
+			local extents = model:GetExtentsSize()
+			local reach = radius + math.max(extents.X, extents.Y, extents.Z) / 2
+			if (model:GetPivot().Position - position).Magnitude <= reach then
+				return true
+			end
+		end
+	end
+	return false
 end
 
 function PetrolService:ConnectPocket(id)
@@ -428,11 +498,19 @@ function PetrolService:onStart()
 		local hose = self:ConnectPocket(id)
 		if hose then
 			replicatedConnectPipe:FireExcept(player, hose, id)
+			self.PocketConnected:Fire(player, id)
+		else
+			self.ConnectRefused:Fire(player, id)
 		end
 		return hose
 	end)
 	disconnectPipe:OnRequest(function(user, id)
 		local player = toPlayer(user)
+		-- Held on through the tutorial (TutorialService), its oil the barrel's
+		-- that pays for the fences
+		if workspace:GetAttribute("TutorialLockHose") == true then
+			return nil
+		end
 		local hose = self:DisconnectPocket(id)
 		if hose then
 			replicatedDisconnectPipe:FireExcept(player, id)
@@ -517,6 +595,52 @@ function PetrolService:RebuildTank(immunity: number)
 	workspace:SetAttribute("TankImmuneUntil", workspace:GetServerTimeNow() + immunity)
 end
 
+--[=[
+	The drill, the hoses and the tank as they are when a server starts, for
+	the tutorial that follows the cutscene on the same server
+	(CutsceneService): the drill at its starting level, the hoses at none
+	bought, the tank at level 0 -- its capacity, hitpoints and mending --
+	empty, whole and not immune. Every hose taken off its pocket first (none
+	are on in the cutscene). Every client rebuilds each at its level
+	(IncreaseDrillModel, IncreasePipeLevel, IncreaseTankStorage, and the level
+	attributes, written first).
+]=]
+function PetrolService:ResetForTutorial()
+	local connected = {}
+	for id in self._hoseByPocket do
+		table.insert(connected, id)
+	end
+	for _, id in connected do
+		if self:DisconnectPocket(id) then
+			replicatedDisconnectPipe:FireAll(id)
+		end
+	end
+
+	self._drillLevel = DRILL_START_LEVEL
+	self._pipeLevel = 0
+	self:_publishDrill()
+	self:_publishHoses()
+
+	self._tankStorageLevel = 0
+	self._tankCapacity = TankStorageConfig.Init
+	self._tankHP = TankStorageConfig.InitHP
+	self._tankCurrentHP = TankStorageConfig.InitHP
+	self._tankRegen = TankStorageConfig.InitRegen or 0
+	self._regenProgress = 0
+	self._tankImmuneUntil = 0
+	workspace:SetAttribute("TankCapacity", self._tankCapacity)
+	workspace:SetAttribute("TankStorageLevel", self._tankStorageLevel)
+	workspace:SetAttribute("CurrentHP", self._tankCurrentHP)
+	workspace:SetAttribute("MaxHP", self._tankHP)
+	workspace:SetAttribute("TankRegen", self._tankRegen)
+	workspace:SetAttribute("TankImmuneUntil", nil)
+	self:_setTankPetrol(0)
+
+	increaseDrillModel:FireAll(DRILL, self._drillLevel)
+	increasePipeLevel:FireAll(HOSE_SET, self._pipeLevel)
+	increaseTankStorageModel:FireAll(self._tankStorageLevel)
+end
+
 function PetrolService:GetTankHP(): number
 	return self._tankCurrentHP
 end
@@ -530,6 +654,7 @@ function PetrolService:onInit()
 	workspace:SetAttribute("CurrentHP", self._tankCurrentHP)
 	workspace:SetAttribute("MaxHP", self._tankHP)
 	workspace:SetAttribute("TankRegen", self._tankRegen)
+	workspace:SetAttribute("TankStorageLevel", self._tankStorageLevel)
 	-- The drill, there from the start
 	self:_publishDrill()
 	self:_publishHoses()

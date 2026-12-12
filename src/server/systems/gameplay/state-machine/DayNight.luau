@@ -98,12 +98,23 @@ function DayNight:_fadeTo(state: string)
 	end)
 end
 
--- Starts the cycle, fading into `fromState` (Day by default)
-function DayNight:start(fromState: string?)
+-- Starts the cycle, fading into `fromState` (Day by default) -- or, `instant`, there at once with
+-- no fade: the cutscene's night, lit as night already, the fight and its clock straight after the
+-- cinematic (the user, 12-10: "it should be there from the beggining ... and start instantly the
+-- timer")
+function DayNight:start(fromState: string?, instant: boolean?)
 	if self._running then return end
 	self._running = true
 	self._started = true
-	self:_fadeTo(if fromState and STATES[fromState] then fromState else "Day")
+	local state = if fromState and STATES[fromState] then fromState else "Day"
+	if instant then
+		self._gen += 1
+		self._phase = state
+		DayNightLighting.set(state)
+		setState(self, state)
+		return
+	end
+	self:_fadeTo(state)
 end
 
 --[=[

@@ -24,6 +24,9 @@
 	  laserBeamEffect(start, hit, origin?, onArrive?)
 	      `origin()` the muzzle now, or the shot flies from `start` if none;
 	      `onArrive()` when the head lands (at once if nothing is drawn)
+
+	It flies at the world's speed: in slow motion the bullet crawls with the
+	rest of the world, its flight timed on the world's clock (worldClock).
 ]=]
 
 local RunService = game:GetService("RunService")
@@ -31,6 +34,7 @@ local Workspace = game:GetService("Workspace")
 
 local Constants = shared("Constants")
 local Profiler = shared("Profiler")
+local worldClock = shared("worldClock")
 
 -- How long the streak is, in studs, and how wide its head (the tail is a point)
 local TRACER_LENGTH = 6
@@ -93,7 +97,8 @@ local bound = false
 -- Every tracer in flight laid where it has got to this frame, from the muzzle
 -- as drawn; one through to its hit put away
 local function step()
-	local now = os.clock()
+	-- On the world's clock: slowed with the world in slow motion
+	local now = worldClock.now()
 	local speed = Constants.LASER_BEAM_VISUAL_SPEED
 
 	for index = #flying, 1, -1 do

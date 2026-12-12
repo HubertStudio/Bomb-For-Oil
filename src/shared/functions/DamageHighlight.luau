@@ -5,6 +5,9 @@ local Profiler = shared("Profiler")
 local viewCamera = shared("viewCamera")
 
 local Spr = shared("Spr")
+-- The red flash fades at the world's speed, slowed in slow motion. The
+-- electric strobe keeps real time, with the shock it belongs to.
+local worldClock = shared("worldClock")
 
 local HIGHLIGHT_NAME = "DamageHighlight"
 
@@ -118,7 +121,7 @@ function DamageHighlight.Apply(model: Model?)
 
 	-- Far off: on, then simply off again
 	if away > SIMPLE_DISTANCE then
-		task.delay(SIMPLE_TIME, function()
+		worldClock.delay(SIMPLE_TIME, function()
 			if flashes[highlight] == token and highlight.Parent then
 				highlight.Enabled = false
 			end
@@ -126,8 +129,9 @@ function DamageHighlight.Apply(model: Model?)
 		return
 	end
 
-	-- Then fading away, and switched off once it has
-	Spr.target(highlight, DAMPING, FREQUENCY, { FillTransparency = FILL_GONE })
+	-- Then fading away, and switched off once it has -- the spring as much
+	-- slower as the world is as it starts
+	Spr.target(highlight, DAMPING, FREQUENCY * worldClock.scale(), { FillTransparency = FILL_GONE })
 
 	Spr.completed(highlight, function()
 		-- Hit again since this flash started, so the newer one owns it now

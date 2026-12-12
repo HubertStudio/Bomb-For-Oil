@@ -20,6 +20,12 @@ local REPEAT_AFTER = 1
 local lastShown = {}
 
 return function(message: string)
+	-- Held back (NotificationController:Hold): not shown, so not counted as
+	-- shown either
+	if NotificationController:IsHeld() then
+		return
+	end
+
 	local now = os.clock()
 	local last = lastShown[message]
 	if last and now - last < REPEAT_AFTER then

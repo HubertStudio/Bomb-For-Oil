@@ -1,18 +1,21 @@
 --!nonstrict
 
 --[=[
-	The gameplay's own icons, drawn for this game rather than the lobby's art
-	(UiAssets): every name starts with ic_, so none clashes with the lobby's
-	art; UiBuild and UiArt look names up in both. (As the Tutorial branch
-	has them.)
+	The gameplay's own icons, drawn for this game in the lobby's style
+	(claudelucra/UIforBomb/v1/ui-tools/icons: designs.py draws them into
+	out/, upload.py uploads them). Every name starts with ic_, so none clashes
+	with the lobby's art (UiAssets); UiBuild and UiArt look names up in both.
 
 	Only the ones the code uses. Id is "" until that icon is uploaded: an
 	image with nothing on it till then, the rest of the screen as it is.
 ]=]
 
 return {
-	-- A bone, wherever bones are counted: the HUD's wallet, the upgrade tree's
-	-- prices and its bones (the user's upload, 11-23)
+	-- The tutorial's guide, an old prospector under a big hat (TutorialPanel)
+	ic_guide = { Id = "rbxassetid://133297376214697", Size = Vector2.new(512, 512) },
+	-- A bone, wherever bones are counted: the tutorial's bones count
+	-- (TutorialPanel), the HUD's wallet, the upgrade tree's prices and its
+	-- bones (the user's upload, 11-23)
 	ic_bones = { Id = "rbxassetid://104339801947232", Size = Vector2.new(512, 512) },
 	-- A shield, armour's badge: on the HUD's armour bar and the upgrade tree's
 	-- Armour perk (the user's upload, 11-23)

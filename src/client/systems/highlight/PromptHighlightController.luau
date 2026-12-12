@@ -8,10 +8,9 @@
 	you right now: Roblox has decided you are close enough to use it. The look
 	ray passes through walls and everything else; it can only land on a model
 	with a prompt showing -- and on a petrol pocket only where nothing solid
-	stands in front of it, the rock it is buried in (pocketInView). The
-	outline fades in as you get closer, through HighlightManager. Only what
-	the look settles on: one swept past in a fast turn is left alone
-	(TURN_FAST).
+	stands in front of it, the rock it is buried in (pocketInView). The outline fades in as you get closer, through
+	HighlightManager. Only what the look settles on: one swept past in a fast
+	turn is left alone (TURN_FAST).
 
 	Roblox's own prompt popups are switched off (every prompt is Custom style):
 	the model under the dot gets one plain line of text under the dot instead,
@@ -21,8 +20,20 @@
 	HOLD_TIME seconds while the dot is on the model; a bar under the text fills
 	as it goes. The prompt's own key and hold time are switched off, so this is
 	the one way in -- but for a bomb's THROW button on a touch screen, whose
-	press is the hold while the dot is on a pocket or a hose
-	(HOLDS_PROMPT_ATTRIBUTE).
+	press is the hold while the dot is on something to use
+	(HOLDS_PROMPT_ATTRIBUTE). A prompt marked PressOnClick is pressed by the
+	click itself, with no hold: the tank's Fill Barrel, the train's Sell and
+	the stacker's Stack barrel, a petrol pocket's Connect (PRESS_ON_CLICK_ATTRIBUTE).
+
+	The same with a tool in hand -- a gun, a bomb, a totem (the user, 12-07:
+	"i want to be able to interact with everything that has
+	highlight/proximity system even if i have a bomb/gun/totem equipped in
+	my hand, (all except already placed defenses on the grid)"): anything
+	but a placed defence (allowedPrompts), and the hold going through puts
+	the tool away before it presses (_putAwayThenPress). While the dot is on
+	something to use, the click is the hold's and not the tool's -- no
+	shot, no throw, no totem placed (PROMPT_CLICK_ATTRIBUTE) -- unless a
+	zombie stands in front of it: the dot is on the zombie (_zombieInFront).
 
 	One HighlightManager, moved from model to model, rather than one per model:
 	Roblox draws only around 31 Highlights at once, and only one model is ever
@@ -57,6 +68,10 @@ local PetrolController = shared("PetrolController")
 
 local isThirdPerson = shared("isThirdPerson")
 local isOnThumbstick = shared("isOnThumbstick")
+-- The blaster's: what its rays skip (RAY_EXCLUDE_TAG), and a zombie told
+-- from whatever else a ray hits (_zombieInFront)
+local BlasterConstants = shared("Constants")
+local taggedNpcFromRay = shared("taggedNpcFromRay")
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -153,6 +168,22 @@ local FILL_STRENGTH = 0.15
 
 -- Seconds the click is held to interact
 local HOLD_TIME = 0.7
+-- Marked on a prompt that the click presses at once, with no hold (the
+-- user, 12-07: "for fill barrel and sell oil actions remove the 0.7s wait
+-- time"): the tank's Fill Barrel (PetrolController), the train's Sell
+-- (TrainController) and since 12-08 the stacker's Stack barrel
+-- (StackerController). Not with a tool in hand, which still holds HOLD_TIME
+-- -- a shot that misses onto the tank fills nothing -- and on a touch
+-- screen pressed by a tap, the finger let go where it came down
+-- (_tapHold), so a turn of the camera begun on it presses nothing.
+local PRESS_ON_CLICK_ATTRIBUTE = "PressOnClick"
+-- A prompt pressed by one click or tap with the bomb in hand too, as a petrol
+-- pocket's is: the petrol tank's Fill Barrel (PetrolController)
+local BOMB_TAP_ATTRIBUTE = "BombTap"
+-- One the click has just pressed is not pressed again by another click for
+-- this many seconds: a double click sells or fills once, rather than asking
+-- the server twice and the second time being told no (_clickedPrompt)
+local PRESS_ON_CLICK_GAP = 1
 -- The ring filling, heard (InstantSound): a rising charge that cuts off dead
 -- DOT_LOAD_CUT seconds in, started so the cut lands as the hold goes through.
 -- Let go or looked away from short of that, it dies away over
@@ -161,8 +192,9 @@ local DOT_LOAD_SOUND = "DotLoad"
 local DOT_LOAD_CUT = 0.686
 local DOT_LOAD_RELEASE = 0.06
 
--- The tag on petrol pocket models: the one thing a bomb in hand may still
--- interact with, to connect or disconnect a hose
+-- The tag on petrol pocket models: used with a bomb kept in hand, to connect
+-- or disconnect a hose (keptWithBomb) -- anything else puts the bomb away
+-- first
 local POCKET_TAG = "PetrolPocket"
 
 -- The tag on a prompt whose ExtraHitChild (a tycoon button's showcase) is
@@ -195,6 +227,29 @@ local TURN_SETTLE = 0.08
 
 -- The attribute every bomb Tool carries
 local BOMB_ATTRIBUTE = "IsBomb"
+
+-- The attribute every totem Tool carries (TotemsService). Taken out, a totem
+-- is carried over the head for placing, as a defence is
+-- (TotemPlacementController) -- but that carry is the tool's, and goes with
+-- it (totemCarry)
+local TOTEM_ATTRIBUTE = "IsTotem"
+
+-- The tag BarracksService puts on a placed defence's part, where its Sell or
+-- Lift prompt sits (LiftDefenceController): for empty hands alone, never
+-- reached for with a tool in hand (the user, 12-07: "all except already
+-- placed defenses on the grid")
+local PLACED_DEFENCE_TAG = "PlacedDefence"
+
+-- Set on the local player, on this client only, while a click with a tool in
+-- hand is the hold on what the dot is on rather than the tool's own: no shot
+-- from a gun (BlasterController.clickIsPrompts), no totem placed
+-- (placementPreview). The bomb hears it as POCKET_TARGETED_EVENT.
+local PROMPT_CLICK_ATTRIBUTE = "PromptClick"
+
+-- Longest a hold gone through with a totem in hand waits, the totem put
+-- away, for the server to have taken back its carry before it presses
+-- (_putAwayThenPress), in seconds
+local PUT_AWAY_WAIT = 1.5
 
 -- Set (on this client only) on the model looked at, for as long as it is: for
 -- anything that shows being looked at its own way -- a tycoon button's
@@ -241,9 +296,10 @@ local USED_QUIET = 1
 local BARREL_PROMPT_ATTRIBUTE = "UsableWithBarrel"
 
 -- Told to the bomb's own script (in the bomb Tool, in Studio) whenever it
--- changes: true while a bomb is in hand and the dot is on a petrol pocket.
--- The bomb then lets the click through instead of throwing, and the click
--- is the hose's.
+-- changes: true while a bomb is in hand and the dot is on something to use
+-- -- a petrol pocket or a hose, as it is named for, and since 12-07
+-- anything else but a placed defence. The bomb then lets the click through
+-- instead of throwing, and the click is that prompt's.
 local POCKET_TARGETED_EVENT = "BombPocketTargeted"
 -- A button whose press, with a bomb in hand and the dot on a pocket or a
 -- hose, is the hold on that prompt rather than the button's own: the bomb's
@@ -293,6 +349,14 @@ local PromptHighlightController = {
 	_holdPrompt = nil :: ProximityPrompt?,
 	_holdStart = 0,
 	_holdDone = false,
+	-- This hold's length: HOLD_TIME, or none for a prompt the click presses
+	-- at once (PRESS_ON_CLICK_ATTRIBUTE). A finger's on one of those is
+	-- pressed by a tap instead (_holdTap, _tapHold).
+	_holdTime = HOLD_TIME,
+	_holdTap = false,
+	-- The prompt last pressed by the click itself, and when (PRESS_ON_CLICK_GAP)
+	_clickedPrompt = nil :: ProximityPrompt?,
+	_clickedAt = -math.huge,
 	-- A finger's hold keeps its prompt as what is looked at for as long as it
 	-- lasts (_keptHold): whether this one is a finger's, what was looked at as
 	-- it began, and what the hands allowed then
@@ -308,8 +372,12 @@ local PromptHighlightController = {
 	-- os.clock() before which no hold can begin
 	_lockedUntil = 0,
 
-	-- Whether the bomb has been told the dot is on a pocket
+	-- Whether the bomb has been told the dot is on a pocket -- or since 12-07
+	-- anything else to use (POCKET_TARGETED_EVENT)
 	_pocketTargeted = false,
+	-- Whether the tool in hand has been told its click is the hold's
+	-- (_setPromptClick)
+	_promptClick = false,
 
 	-- The model wobbling under a held click: { target, base, applied,
 	-- toBottom }. Nil while nothing is held.
@@ -411,16 +479,50 @@ end
 -- the camera being turned
 local TOUCH_SLOP = 10
 
+-- Whether what is carried is the totem `tool` in hand: its own carry, the
+-- server's Defence named after it (BarracksService's CarryTotem) -- not a
+-- defence or a barrel picked up before it was taken out, for which the
+-- server refused it one
+local function totemCarry(tool: Tool?): boolean
+	if not (tool and tool:GetAttribute(TOTEM_ATTRIBUTE)) then
+		return false
+	end
+	return LocalPlayer:GetAttribute("Defence") == tool.Name
+end
+
+-- A totem in hand, its placing preview up (placementPreview), which binds
+-- every finger on a touch screen
+local function totemInHand(): boolean
+	local character = LocalPlayer.Character
+	local tool = character and character:FindFirstChildOfClass("Tool")
+	if tool and tool:GetAttribute(TOTEM_ATTRIBUTE) then
+		return true
+	end
+	return false
+end
+
+-- The tool in the hands, if any
+local function toolInHand(): Tool?
+	local character = LocalPlayer.Character
+	return if character then character:FindFirstChildOfClass("Tool") else nil
+end
+
 --[=[
-	Which prompts the hands allow right now:
+	Which prompts the hands allow right now, and the tool in them:
 
 	  "all"      empty hands -- anything
-	  "pockets"  a bomb -- only petrol pockets, to connect a hose, and the
-	             hoses' own Disconnect (UsableWithBomb)
+	  "bomb"     a bomb -- anything but a placed defence. A petrol pocket and
+	             a hose's own Disconnect (UsableWithBomb) are used with the
+	             bomb kept in hand (keptWithBomb); anything else puts it away
+	             first (_putAwayThenPress)
+	  "tool"     any other tool -- a gun, or a totem, carried over the head
+	             for placing or about to be -- anything but a placed defence,
+	             the tool put away first
 	  "barrel"   a barrel carried -- only prompts marked UsableWithBarrel
-	  nil        anything else held, a defence carried, or dead -- none
+	  nil        a defence carried, or dead -- none
 
-	A carried defence takes the click for placing it, so it allows nothing.
+	A carried defence takes the click for placing it, so it allows nothing --
+	but for a totem's carry, which is its tool's and is put away with it.
 ]=]
 local function allowedPrompts(character: Model?): (string?, Tool?)
 	if not character then
@@ -431,21 +533,21 @@ local function allowedPrompts(character: Model?): (string?, Tool?)
 		return nil, nil
 	end
 
-	if LocalPlayer:GetAttribute("Carry") then
+	local tool = character:FindFirstChildOfClass("Tool")
+	if LocalPlayer:GetAttribute("Carry") and not totemCarry(tool) then
 		if PetrolController:PlayerHasbarrel(LocalPlayer) then
 			return "barrel", nil
 		end
 		return nil, nil
 	end
 
-	local tool = character:FindFirstChildOfClass("Tool")
 	if not tool then
 		return "all", nil
 	end
 	if tool:GetAttribute(BOMB_ATTRIBUTE) then
-		return "pockets", tool
+		return "bomb", tool
 	end
-	return nil, nil
+	return "tool", tool
 end
 
 -- Where Roblox measures a prompt's reach from: the attachment, part or model
@@ -479,6 +581,26 @@ local function isPocketPrompt(prompt: ProximityPrompt): boolean
 	return false
 end
 
+-- A placed defence's own prompt -- its Sell, or a totem's or the tesla
+-- tower's Lift (LiftDefenceController) -- on the part BarracksService tags
+-- PlacedDefence: for empty hands alone
+local function isPlacedDefencePrompt(prompt: ProximityPrompt): boolean
+	local node = prompt.Parent
+	while node and node ~= workspace do
+		if CollectionService:HasTag(node, PLACED_DEFENCE_TAG) then
+			return true
+		end
+		node = node.Parent
+	end
+	return false
+end
+
+-- Used with a bomb kept in hand, as ever: a petrol pocket's prompt, to
+-- connect a hose, and a hose's own Disconnect (UsableWithBomb)
+local function keptWithBomb(prompt: ProximityPrompt): boolean
+	return isPocketPrompt(prompt) or prompt:GetAttribute("UsableWithBomb") == true
+end
+
 -- What hides a petrol pocket from the look: anything solid in front of it --
 -- the rock it is buried in -- but the player's own character and the pocket
 -- itself (pocketInView)
@@ -488,6 +610,30 @@ pocketSightParams.RespectCanCollide = true
 -- Rock this close in front of where the look goes into a pocket's box is
 -- taken for the pocket's own face: the two can sit flush
 local POCKET_SIGHT_SLACK = 0.5
+
+-- What the look ray skips looking for a zombie in front of what it landed on
+-- (_zombieInFront): what the blaster's rays skip (RAY_EXCLUDE_TAG) and
+-- every player's character, which a shot goes through (castRays). Gathered
+-- again at most every ZOMBIE_SIGHT_REFRESH seconds.
+local zombieSightParams = RaycastParams.new()
+zombieSightParams.FilterType = Enum.RaycastFilterType.Exclude
+zombieSightParams.IgnoreWater = true
+local ZOMBIE_SIGHT_REFRESH = 0.5
+local zombieSightAt = -math.huge
+local function refreshZombieSight()
+	local now = os.clock()
+	if now - zombieSightAt < ZOMBIE_SIGHT_REFRESH then
+		return
+	end
+	zombieSightAt = now
+	local exclude = CollectionService:GetTagged(BlasterConstants.RAY_EXCLUDE_TAG)
+	for _, player in Players:GetPlayers() do
+		if player.Character then
+			table.insert(exclude, player.Character)
+		end
+	end
+	zombieSightParams.FilterDescendantsInstances = exclude
+end
 
 --[=[
 	Whether a petrol pocket is in view along the look: nothing solid between
@@ -727,8 +873,8 @@ function PromptHighlightController:_findTarget(allowed: string): (Instance?, Pro
 		return nil, nil
 	end
 
-	-- The models with a prompt showing, each with the prompt that is -- only
-	-- the pockets' while a bomb is in hand
+	-- The models with a prompt showing, each with the prompt that is -- those
+	-- the hands allow (usable)
 	local showing = {}
 	local candidates = {}
 	-- Extra targets are measured fresh, not cached: a showcase grows in from
@@ -742,7 +888,8 @@ function PromptHighlightController:_findTarget(allowed: string): (Instance?, Pro
 
 	-- Whether the hands allow `prompt` at all
 	local function usable(prompt: ProximityPrompt): boolean
-		if allowed == "pockets" and not (isPocketPrompt(prompt) or prompt:GetAttribute("UsableWithBomb")) then
+		-- A placed defence's Sell or Lift is for empty hands alone
+		if (allowed == "bomb" or allowed == "tool") and isPlacedDefencePrompt(prompt) then
 			return false
 		end
 		if allowed == "barrel" and not prompt:GetAttribute(BARREL_PROMPT_ATTRIBUTE) then
@@ -790,6 +937,22 @@ function PromptHighlightController:_findTarget(allowed: string): (Instance?, Pro
 		if model and not showing[model] then
 			showing[model] = prompt
 			table.insert(candidates, model)
+		end
+	end
+
+	-- And the one being held, all the same. Roblox hides a prompt that needs a
+	-- line of sight the moment anything crosses it, and a hold let go for that
+	-- would be lost half way. Still only while the dot is on it (below) and the
+	-- player is within its reach.
+	local held = self._holdPrompt
+	if held and not self._holdDone and held.Parent and held.Enabled and usable(held) then
+		local at = promptPosition(held)
+		if root and at and (root.Position - at).Magnitude <= held.MaxActivationDistance then
+			local model = modelOf(held)
+			if model and not showing[model] then
+				showing[model] = held
+				table.insert(candidates, model)
+			end
 		end
 	end
 
@@ -860,6 +1023,9 @@ function PromptHighlightController:_findTarget(allowed: string): (Instance?, Pro
 			boxes[target] = { cframe = cframe, size = size }
 			local raySize = if target == self._lookTarget then size * SELECTED_GROWTH else size
 			local distance, leave = rayHitsBox(ray.Origin, direction, cframe, raySize)
+			-- Where the ray comes out of it again: a zombie nearer than that
+			-- stands in front of it (_zombieInFront)
+			boxes[target].leave = leave
 
 			-- Out of reach of this target, however close its prompt is. A
 			-- button sharing its box with its showcase goes by the further of
@@ -1046,6 +1212,19 @@ function PromptHighlightController:_outlineAmount(): number
 	return highlight:_calculateBaseAlpha(boxDistance(box.cframe, box.size, from))
 end
 
+-- Whether `model`, or what holds it, is lit by the tutorial (TutorialController's _lightPocket)
+local TUTORIAL_LIT_ATTRIBUTE = "TutorialLit"
+local function tutorialLit(model: Instance): boolean
+	local at: Instance? = model
+	while at and at ~= workspace do
+		if at:GetAttribute(TUTORIAL_LIT_ATTRIBUTE) then
+			return true
+		end
+		at = at.Parent
+	end
+	return false
+end
+
 function PromptHighlightController:_setTarget(model: Instance?, prompt: ProximityPrompt?)
 	local highlight = self._highlight
 	if not model then
@@ -1073,7 +1252,12 @@ function PromptHighlightController:_setTarget(model: Instance?, prompt: Proximit
 		if model then
 			model:SetAttribute(LOOKED_AT_ATTRIBUTE, true)
 		end
-		highlight:SetObject(model)
+		-- Not on what the tutorial lights itself (TutorialController's TutorialLit: the pocket, in
+		-- gold, through the rock): Roblox draws one Highlight on a thing, and this one, hidden
+		-- behind walls, took the pocket's place, leaving the buried pocket unlit as it was aimed
+		-- at (the user, 12-10)
+		self._outlineSkipped = model ~= nil and tutorialLit(model)
+		highlight:SetObject(if self._outlineSkipped then nil else model)
 
 		-- Drawn through whatever stands in front for a prompt with a second
 		-- target (a tycoon button's showcase). The showcase is see-through and
@@ -1101,6 +1285,15 @@ function PromptHighlightController:_setTarget(model: Instance?, prompt: Proximit
 
 	end
 
+	-- The tutorial starting to light it, or done with it, while it is looked at
+	if model and model == self._target then
+		local skip = tutorialLit(model)
+		if skip ~= (self._outlineSkipped == true) then
+			self._outlineSkipped = skip
+			highlight:SetObject(if skip then nil else model)
+		end
+	end
+
 	self._targetPrompt = prompt
 	-- Kept every frame, for the deselect once it is no longer looked at
 	self._targetAmount = if model then self:_outlineAmount() else self._targetAmount
@@ -1109,9 +1302,20 @@ function PromptHighlightController:_setTarget(model: Instance?, prompt: Proximit
 	self:_refreshMessage()
 end
 
+-- Presses `prompt`: its own hold is zero, so this is the press. Roblox fires
+-- nothing for one it has hidden (off screen): a prompt made here is then
+-- pressed by PromptSetup instead (onPress).
+local function press(prompt: ProximityPrompt)
+	local pressedAt = os.clock()
+	prompt:InputHoldBegin()
+	prompt:InputHoldEnd()
+	PromptSetup.pressed(prompt, pressedAt)
+end
+
 --[=[
-	Moves a held click along: interacts once it has been held HOLD_TIME on the
-	same prompt. Looking away from it, or it going, lets go.
+	Moves a held click along: interacts once it has been held its time
+	(_holdTime) on the same prompt. Looking away from it, or it going, lets
+	go.
 ]=]
 function PromptHighlightController:_stepHold()
 	local prompt = self._holdPrompt
@@ -1124,17 +1328,58 @@ function PromptHighlightController:_stepHold()
 		return
 	end
 
-	if os.clock() - self._holdStart >= HOLD_TIME then
+	if os.clock() - self._holdStart >= self._holdTime then
 		self._holdDone = true
 		self._usedAt = os.clock()
-		-- Its own hold is zero, so this is the press. Roblox fires nothing for
-		-- one it has hidden (off screen): a prompt made here is then pressed
-		-- by PromptSetup instead (onPress).
-		local pressedAt = os.clock()
-		prompt:InputHoldBegin()
-		prompt:InputHoldEnd()
-		PromptSetup.pressed(prompt, pressedAt)
+		if self._holdTime <= 0 then
+			-- Pressed by the click itself (PRESS_ON_CLICK_GAP)
+			self._clickedPrompt = prompt
+			self._clickedAt = self._usedAt
+		end
+		-- A tool in hand is put away first, and the press waits for it -- but
+		-- for a bomb on a pocket or a hose, used with it in hand
+		local character = LocalPlayer.Character
+		local tool = character and character:FindFirstChildOfClass("Tool")
+		if tool and not (tool:GetAttribute(BOMB_ATTRIBUTE) and keptWithBomb(prompt)) then
+			self:_putAwayThenPress(prompt, tool)
+			return
+		end
+		press(prompt)
 	end
+end
+
+--[=[
+	`tool` put away, then `prompt` pressed: a hold on it gone through with the
+	tool in hand. Pressed once the hands are empty here and on the server --
+	which refuses a barrel with an item in hand (BarrelService), and any
+	pickup while a totem is still carried over the head, its carry given back
+	as it is put away (TotemPlacementController): a frame later at least, the
+	tool's own Unequipped run by then, and for a totem's carry up to
+	PUT_AWAY_WAIT for the server to have taken it back -- pressed then
+	whatever, a refusal saying why. Not pressed if the prompt has gone or
+	been switched off meanwhile, or the player has died or respawned.
+]=]
+function PromptHighlightController:_putAwayThenPress(prompt: ProximityPrompt, tool: Tool)
+	local character = LocalPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not humanoid then
+		return
+	end
+	local carried = totemCarry(tool)
+	humanoid:UnequipTools()
+	task.spawn(function()
+		local deadline = os.clock() + PUT_AWAY_WAIT
+		repeat
+			task.wait()
+		until not (carried and LocalPlayer:GetAttribute("Carry")) or os.clock() >= deadline
+		if LocalPlayer.Character ~= character or humanoid.Health <= 0 then
+			return
+		end
+		if not (prompt.Parent and prompt.Enabled) then
+			return
+		end
+		press(prompt)
+	end)
 end
 
 --[=[
@@ -1147,7 +1392,7 @@ end
 function PromptHighlightController:_soundHold()
 	local charging = self._holdPrompt ~= nil and self._holdPrompt == self._targetPrompt and not self._holdDone
 	if charging then
-		local into = os.clock() - self._holdStart - (HOLD_TIME - DOT_LOAD_CUT)
+		local into = os.clock() - self._holdStart - (self._holdTime - DOT_LOAD_CUT)
 		if not self._holdSounded and into >= 0 then
 			self._holdSounded = InstantSound.play(DOT_LOAD_SOUND, { from = into })
 		end
@@ -1176,9 +1421,31 @@ function PromptHighlightController:IsReloading(): boolean
 end
 
 --[=[
-	Tells the bomb whether the click is the hose's: true while a bomb is in
-	hand and the dot is on a pocket. Only on a change, so the bomb hears each
-	flip once.
+	While things are held by a finger on them (touchThird): the box of
+	`object` -- { cframe, size } -- while it is in reach and outlined, there
+	to be held; nil otherwise, or anywhere else. `object` is what was hit for
+	its prompt, what is outlined for it, or a model either is in or holds.
+	For the tutorial's frame round what a step is about (TutorialController).
+]=]
+function PromptHighlightController:GetReachBox(object: Instance): { cframe: CFrame, size: Vector3 }?
+	if not (touchThird() and self._allowed) then
+		return nil
+	end
+	for _, entry in self._inReach do
+		for _, thing in { entry.target, outlineOf(entry.prompt, entry.target) } do
+			if thing == object or thing:IsDescendantOf(object) or object:IsDescendantOf(thing) then
+				return entry.box
+			end
+		end
+	end
+	return nil
+end
+
+--[=[
+	Tells the bomb whether the click is a prompt's: true while a bomb is in
+	hand and the dot is on something to use -- a pocket or a hose, and since
+	12-07 anything else but a placed defence. Only on a change, so the bomb
+	hears each flip once.
 ]=]
 function PromptHighlightController:_setPocketTargeted(on: boolean)
 	if on == self._pocketTargeted then
@@ -1186,6 +1453,72 @@ function PromptHighlightController:_setPocketTargeted(on: boolean)
 	end
 	self._pocketTargeted = on
 	Meteor:Fire(POCKET_TARGETED_EVENT, on)
+end
+
+--[=[
+	Tells the tool in hand whether its click is the hold's
+	(PROMPT_CLICK_ATTRIBUTE): true while a tool is in hand and the dot is on
+	something to use. Not on a touch screen in third person, with no dot: a
+	finger there is the hold on whatever it lands on (TakesTouch). Only on
+	a change.
+]=]
+function PromptHighlightController:_setPromptClick(on: boolean)
+	if on == self._promptClick then
+		return
+	end
+	self._promptClick = on
+	LocalPlayer:SetAttribute(PROMPT_CLICK_ATTRIBUTE, if on then true else nil)
+end
+
+--[=[
+	Whether a finger landing at `input` is the hold on something to use with
+	a tool in hand -- asked by a totem's placing preview (placementPreview),
+	which otherwise takes every finger landing on its grid, and by the press
+	here, which that preview's binding marks processed. With the dot on
+	something (PromptClick), any finger; on a touch screen in third person,
+	with no dot, one landing on something itself -- looked for as a hold
+	is (InputBegan), what is looked at left as it was.
+]=]
+function PromptHighlightController:TakesTouch(input: InputObject): boolean
+	if self._promptClick then
+		return true
+	end
+	local allowed = self._allowed
+	if not ((allowed == "bomb" or allowed == "tool") and touchThird()) then
+		return false
+	end
+	local inset = GuiService:GetGuiInset()
+	local before = fingerPoint
+	local lookBox, lookTarget, inReach = self._lookBox, self._lookTarget, self._inReach
+	fingerPoint = Vector2.new(math.floor(input.Position.X + inset.X), math.floor(input.Position.Y + inset.Y))
+	local _, prompt = self:_findTarget(allowed)
+	fingerPoint = before
+	self._lookBox, self._lookTarget, self._inReach = lookBox, lookTarget, inReach
+	return prompt ~= nil
+end
+
+--[=[
+	Whether a zombie is the first thing under the dot, nearer than where the
+	look comes out of the box it landed on (_findTarget): the dot is on the
+	zombie then, not on what it stands in front of. The look goes through
+	everything else to find a prompt, so with a gun in hand a zombie at the
+	tank would have had the click taken for the tank's hold, not its shot.
+]=]
+function PromptHighlightController:_zombieInFront(): boolean
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return false
+	end
+	local box = self._lookBox
+	local reach = math.min(if box and box.leave then box.leave else RAY_LENGTH, RAY_LENGTH)
+	if reach <= 0 then
+		return false
+	end
+	refreshZombieSight()
+	local point = aimPoint()
+	local ray = camera:ViewportPointToRay(point.X, point.Y)
+	local hit = workspace:Raycast(ray.Origin, ray.Direction.Unit * reach, zombieSightParams)
+	return hit ~= nil and taggedNpcFromRay(hit.Instance) ~= nil
 end
 
 -- Near enough the same pose: what this frame's wobble left it at
@@ -1290,7 +1623,7 @@ function PromptHighlightController:_updateWobble()
 		end
 	end
 
-	local held = math.clamp((os.clock() - self._holdStart) / HOLD_TIME, 0, 1)
+	local held = self:_heldShare()
 	local strength = held * held
 	local t = os.clock() * WOBBLE_SPEED
 
@@ -1322,6 +1655,11 @@ function PromptHighlightController:_beginHold(sticky: boolean?)
 	if not prompt or os.clock() < self._lockedUntil then
 		return
 	end
+	-- Just pressed by a click: a second click right after presses nothing
+	-- (PRESS_ON_CLICK_GAP)
+	if prompt == self._clickedPrompt and os.clock() - self._clickedAt < PRESS_ON_CLICK_GAP then
+		return
+	end
 	self._holdPrompt = prompt
 	self._holdStart = os.clock()
 	self._holdDone = false
@@ -1330,6 +1668,24 @@ function PromptHighlightController:_beginHold(sticky: boolean?)
 	self._holdLookBox = self._lookBox
 	self._holdLookTarget = self._lookTarget
 	self._holdAllowed = self._allowed
+
+	-- One the click presses at once (PRESS_ON_CLICK_ATTRIBUTE), with no tool
+	-- in hand -- or a petrol pocket, with the bomb in hand (the user, 12-10:
+	-- "having a bomb in your hand lets you 1 tap connect the petrol
+	-- pockets"): the mouse's click presses it now, a finger's as it is let
+	-- go (_tapHold)
+	local tool = toolInHand()
+	local quick = (prompt:GetAttribute(PRESS_ON_CLICK_ATTRIBUTE) == true and tool == nil)
+		or (
+			tool ~= nil
+			and tool:GetAttribute(BOMB_ATTRIBUTE) == true
+			and (isPocketPrompt(prompt) or prompt:GetAttribute(BOMB_TAP_ATTRIBUTE) == true)
+		)
+	self._holdTap = quick and self._holdSticky
+	self._holdTime = if quick and not self._holdSticky then 0 else HOLD_TIME
+	if self._holdTime <= 0 then
+		self:_stepHold()
+	end
 end
 
 function PromptHighlightController:_endHold()
@@ -1342,6 +1698,30 @@ function PromptHighlightController:_endHold()
 	self._holdModel = nil
 	self._holdLookBox = nil
 	self._holdLookTarget = nil
+	self._holdTime = HOLD_TIME
+	self._holdTap = false
+end
+
+-- How far the hold has gone, 0 to 1: all of it once it has gone through,
+-- or at once for one the click presses at once
+function PromptHighlightController:_heldShare(): number
+	if self._holdDone or self._holdTime <= 0 then
+		return 1
+	end
+	return math.clamp((os.clock() - self._holdStart) / self._holdTime, 0, 1)
+end
+
+--[=[
+	A finger let go where it came down, on a prompt the click presses at
+	once (_holdTap): a tap, which presses it. A finger that wandered was
+	turning the camera, and let go of it already (TOUCH_SLOP).
+]=]
+function PromptHighlightController:_tapHold()
+	if not (self._holdTap and self._holdPrompt) or self._holdDone then
+		return
+	end
+	self._holdTime = 0
+	self:_stepHold()
 end
 
 --[=[
@@ -1400,8 +1780,7 @@ function PromptHighlightController:_refreshMessage()
 		self._ring.Visible = false
 		return
 	end
-	local held = if self._holdDone then 1 else math.clamp((os.clock() - self._holdStart) / HOLD_TIME, 0, 1)
-	self:_setRing(held)
+	self:_setRing(self:_heldShare())
 end
 
 --[=[
@@ -1657,7 +2036,9 @@ function PromptHighlightController:_refreshExtras()
 	if touchThird() and self._allowed then
 		for _, entry in self._inReach do
 			local outline = outlineOf(entry.prompt, entry.target)
-			if outline ~= self._target and #list < MAX_EXTRA_OUTLINES then
+			-- Not what the tutorial lights itself, in gold (tutorialLit): this outline, hidden behind
+			-- walls, took the buried pocket's place on a touch screen (the user, 12-10)
+			if outline ~= self._target and not (outline and tutorialLit(outline)) and #list < MAX_EXTRA_OUTLINES then
 				table.insert(list, { outline = outline, prompt = entry.prompt, box = entry.box })
 			end
 		end
@@ -1739,8 +2120,13 @@ function PromptHighlightController:onStart()
 		end
 		-- The bomb binds the click through ContextActionService, which marks
 		-- it processed even when it lets it through for a pocket -- that one
-		-- is still the hose's
+		-- is still the hose's, and since 12-07 so is one on anything else to
+		-- use. A totem's placing preview binds every finger on a touch screen
+		-- the same way, letting through one that is a hold here (TakesTouch).
 		if self._pocketTargeted and not button then
+			processed = false
+		end
+		if touch and not button and totemInHand() and self:TakesTouch(input) then
 			processed = false
 		end
 		if processed or button then
@@ -1809,6 +2195,11 @@ function PromptHighlightController:onStart()
 	-- thumbstick, the jump) leaves it held
 	UserInputService.InputEnded:Connect(function(input)
 		if input == holding or input.UserInputType == Enum.UserInputType.MouseButton1 then
+			-- A finger let go where it came down: a tap, which presses one the
+			-- click presses at once (_tapHold)
+			if input == holding and input.UserInputType == Enum.UserInputType.Touch then
+				self:_tapHold()
+			end
 			holding = nil
 			self:_endHold()
 		end
@@ -1854,20 +2245,27 @@ function PromptHighlightController:onStart()
 			self:_endHold()
 			self._lockedUntil = os.clock() + AFTER_TREE_LOCKOUT
 			self:_setTarget(nil, nil)
+			self:_setPromptClick(false)
 			table.clear(self._inReach)
 			self:_refreshExtras()
 			return
 		end
-		local allowed, bomb = allowedPrompts(character)
+		local allowed, tool = allowedPrompts(character)
 		self._allowed = allowed
 		if not allowed then
 			self:_setPocketTargeted(false)
+			self:_setPromptClick(false)
 			self:_setTarget(nil, nil)
 			table.clear(self._inReach)
 			self:_refreshExtras()
 			return
 		end
 		local model, prompt = self:_findTarget(allowed)
+		-- A zombie in front of it, a tool in hand: the dot is on the zombie,
+		-- and the click is the tool's (_zombieInFront)
+		if prompt and tool and self:_zombieInFront() then
+			model, prompt = nil, nil
+		end
 		-- Swept past rather than looked at: nothing new taken (TURN_FAST)
 		if model ~= self._target and self._turnSpeed > TURN_FAST then
 			model, prompt = nil, nil
@@ -1883,9 +2281,12 @@ function PromptHighlightController:onStart()
 		-- person
 		self:_refreshExtras()
 
-		-- A bomb in hand with the dot on a pocket: the click is the hose's,
-		-- so the bomb does not go off with it
-		self:_setPocketTargeted(bomb ~= nil and self._targetPrompt ~= nil)
+		-- A tool in hand with the dot on something to use: the click is the
+		-- hold on that -- the bomb does not go off with it, the gun fires
+		-- nothing and the totem is not placed
+		local onPrompt = tool ~= nil and self._targetPrompt ~= nil
+		self:_setPocketTargeted(allowed == "bomb" and onPrompt)
+		self:_setPromptClick(onPrompt and not touchThird())
 	end))
 
 	-- Its own connection, so it also runs on the frames the targeting above

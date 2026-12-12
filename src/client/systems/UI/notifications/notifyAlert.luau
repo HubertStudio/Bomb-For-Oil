@@ -25,7 +25,10 @@ local ALERT_SOUND = "UIAlert"
 local SOUND_GAP = 1
 
 return function(message: string, sound: (string | false)?, volume: number?)
-	NotificationController:notify(message, nil, "alert")
+	-- Not shown (NotificationController:SetErrorsOnly): not heard either
+	if not NotificationController:notify(message, nil, "alert") then
+		return
+	end
 	if sound == nil or sound == ALERT_SOUND then
 		InstantSound.play(ALERT_SOUND, { gap = SOUND_GAP, volume = volume })
 	elseif sound then

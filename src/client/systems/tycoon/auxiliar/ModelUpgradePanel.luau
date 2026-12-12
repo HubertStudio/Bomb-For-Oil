@@ -18,12 +18,12 @@
 	board takes the face's own shape: the header stays as it is and the
 	button fills the rest.
 
-	A building can ask for its front only (outwardOnly: the drill's, the
-	hoses', the tank's -- the user, 12-04: "put the button only at the front
-	side, not also the backside of the upgrade panel"): then each part is
-	drawn on the one of the two faces turned out of its model, where it is
-	read from, and not on the one turned in -- seen through the tank's glass,
-	or the hose machine's frame.
+	A building can ask for its front only (outwardOnly: the hoses', the
+	tank's -- the user, 12-04: "put the button only at the front side, not
+	also the backside of the upgrade panel"; the drill's too, till 12-07):
+	then each part is drawn on the one of the two faces turned out of its
+	model, where it is read from, and not on the one turned in -- seen
+	through the tank's glass, or the hose machine's frame.
 
 	The parts are looked for in the building's marker in the workspace -- by
 	its name, or by a tag ({ tag = "Hoses" }) -- whose model is built inside

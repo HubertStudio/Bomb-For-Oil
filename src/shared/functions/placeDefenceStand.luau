@@ -10,7 +10,7 @@
 	the unlocked defences rise them 1 studs upwards, but no animation, just
 	place them 1 studs above"; then "increase the unlocked defences height
 	pos by 2 studs and make them (the unlocked stand ones defences) 1.5x time
-	bigger".
+	bigger"; and 12-07: "lower 1 studs the unlocked defences in the stand".
 
 	Scaled before it is placed: scaling moves its Attachment with it, and
 	placing measures from where that ends up. Marked with the share it is
@@ -40,7 +40,7 @@
 local alignModelToMarker = shared("alignModelToMarker")
 
 local SCALE = 1.5
-local RISE = 3
+local RISE = 2
 local PICKUP_REACH = 1.5
 -- Read by DefenceController, set first by ArchersController's half-size tower
 local DISPLAY_SCALE_ATTRIBUTE = "DisplayScale"

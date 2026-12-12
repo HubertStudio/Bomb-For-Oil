@@ -34,6 +34,13 @@
 	along whichever of its own axes runs the grid's way. It always keeps at
 	least one cell's length, whatever the config asks.
 
+	The light over the grid (the part called DefenceGridLight: one
+	SurfaceLight for the whole grid, not one per defence; the user, 12-08:
+	"if i increase the grid size, you should also increase the part above
+	with the light") is fitted over every cell of every Placeble pad as they
+	are now: GridMargin studs past them all round and GridHeight studs above
+	their top, both read off the part (half a cell and 22 if it has none).
+
 	All of it is changed on the server and replicated. NPCService picks each
 	spawn point off the zombie pad as it is at that moment, and the grid is
 	measured off its pad wherever it is used (PlacementGrid.getSurfaceFrame).
@@ -180,6 +187,74 @@ local function findTransition(): PVInstance?
 	return transition
 end
 
+-- The part over the grid that carries its light (Workspace.Base.DefenceGridLight),
+-- found by its name, as the Transition is
+local GRID_LIGHT_NAME = "DefenceGridLight"
+local GRID_LIGHT_MARGIN = PlacementGrid.CELL_SIZE / 2
+local GRID_LIGHT_HEIGHT = 22
+
+local gridLight: BasePart? = nil
+local warnedGridLight = false
+
+local function findGridLight(): BasePart?
+	if not (gridLight and gridLight.Parent) then
+		gridLight = nil
+		local found = workspace:FindFirstChild(GRID_LIGHT_NAME, true)
+		if found and found:IsA("BasePart") then
+			gridLight = found
+		elseif not warnedGridLight then
+			warnedGridLight = true
+			warn("growBarracksGround: nothing called " .. GRID_LIGHT_NAME .. " in the workspace to fit over the grid")
+		end
+	end
+	return gridLight
+end
+
+--[=[
+	The light's part over every cell of every Placeble pad, as they are now:
+	one box, square to the first pad, GridMargin studs past the cells all
+	round and GridHeight studs above the highest of them. Its thickness stays
+	as the part has it.
+]=]
+local function fitGridLight()
+	local light = findGridLight()
+	if not light then
+		return
+	end
+	local margin = tonumber(light:GetAttribute("GridMargin")) or GRID_LIGHT_MARGIN
+	local height = tonumber(light:GetAttribute("GridHeight")) or GRID_LIGHT_HEIGHT
+	local cell = PlacementGrid.CELL_SIZE
+
+	local frame = nil
+	local minX, minZ, maxX, maxZ, top = math.huge, math.huge, -math.huge, -math.huge, -math.huge
+	for _, instance in CollectionService:GetTagged(PlacementGrid.TAG) do
+		local cframe, size = PlacementGrid.getSurfaceFrame(instance)
+		if not cframe or not size then
+			continue
+		end
+		frame = frame or cframe
+		local countX, countZ, originX, originZ = PlacementGrid.getBounds(size)
+		local lowX, highX = originX, originX + countX * cell
+		local lowZ, highZ = originZ, originZ + countZ * cell
+		for _, corner in { Vector3.new(lowX, 0, lowZ), Vector3.new(highX, 0, lowZ), Vector3.new(lowX, 0, highZ), Vector3.new(highX, 0, highZ) } do
+			local world = cframe * (corner + Vector3.new(0, size.Y / 2, 0))
+			local onFrame = frame:PointToObjectSpace(world)
+			minX, maxX = math.min(minX, onFrame.X), math.max(maxX, onFrame.X)
+			minZ, maxZ = math.min(minZ, onFrame.Z), math.max(maxZ, onFrame.Z)
+			top = math.max(top, world.Y)
+		end
+	end
+	if not frame then
+		return
+	end
+	local centre = frame * Vector3.new((minX + maxX) / 2, 0, (minZ + maxZ) / 2)
+	set(
+		light,
+		Vector3.new(maxX - minX + margin * 2, light.Size.Y, maxZ - minZ + margin * 2),
+		CFrame.new(centre.X, top + height, centre.Z) * frame.Rotation
+	)
+end
+
 return function(cells: number): number?
 	local studs = math.max(0, math.floor(tonumber(cells) or 0)) * PlacementGrid.CELL_SIZE
 
@@ -205,6 +280,9 @@ return function(cells: number): number?
 		warn("growBarracksGround: nothing tagged " .. PlacementGrid.TAG .. " to grow")
 		direction = Vector3.xAxis
 	end
+
+	-- The light over the grid, over every cell the grid has now
+	fitGridLight()
 
 	-- The base's sand, as far as the grid and the same way
 	local sands = CollectionService:GetTagged(SAND_TAG)

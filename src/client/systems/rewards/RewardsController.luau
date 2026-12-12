@@ -40,6 +40,9 @@ local RunService = game:GetService("RunService")
 
 local Net = shared("Net")
 local RewardConfig = shared("RewardConfig")
+-- A bone's rise, bob and spin, and its flight to whoever takes it, on the
+-- world's clock: slowed in slow motion
+local worldClock = shared("worldClock")
 local MagnetPassConfig = shared("MagnetPassConfig")
 local MagnetOverhead = shared("MagnetOverhead")
 
@@ -440,7 +443,7 @@ function RewardsController:_spawn(id: number, position: Vector3, amount: number?
 		-- mid-rise flies off from where it is rather than from the floor
 		centre = resting.Position,
 
-		spawnedAt = os.clock(),
+		spawnedAt = worldClock.now(),
 	}
 end
 
@@ -473,7 +476,8 @@ function RewardsController:_beginFlight(id: number, collector: Player, pulled: b
 
 	self._drops[id] = nil
 
-	local now = os.clock()
+	-- On the world's clock, as the flight is stepped (_stepCollecting)
+	local now = worldClock.now()
 	local flight = {
 		model = drop.model,
 
@@ -668,7 +672,9 @@ function RewardsController:onStart()
 		local root = character and character.PrimaryPart
 		local rootPosition = root and root.Position
 
-		local now = os.clock()
+		local now = worldClock.now()
+		-- How often a far one is turned keeps real time
+		local real = os.clock()
 
 		self:_stepCollecting(now)
 		self:_sendClaims(now)
@@ -725,10 +731,10 @@ function RewardsController:onStart()
 					continue
 				end
 			end
-			if distSq > SPIN_NEAR * SPIN_NEAR and now - drop.turnedAt < 1 / SPIN_FAR_RATE then
+			if distSq > SPIN_NEAR * SPIN_NEAR and real - drop.turnedAt < 1 / SPIN_FAR_RATE then
 				continue
 			end
-			drop.turnedAt = now
+			drop.turnedAt = real
 
 			-- Turns in place and breathes off the floor
 			local elapsed = now - drop.spawnedAt

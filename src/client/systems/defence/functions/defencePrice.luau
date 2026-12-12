@@ -13,7 +13,8 @@
 
 	One place for it, read by the pickup prompts (pickupDefence) and by a line
 	of defences being laid down (placementPreview), which has to know how many
-	more of them there is money for.
+	more of them there is money for -- and how many are still free, which
+	come first (free).
 ]=]
 
 local Players = game:GetService("Players")
@@ -22,13 +23,15 @@ local Classes = shared("Classes")
 
 local LocalPlayer = Players.LocalPlayer
 
+-- `key` is the defence's own name, as BarracksService has it -- what the free
+-- ones are counted under (free)
 local PRICED = {
-	FenceModel = { config = shared("FenceConfig"), level = "FenceLevel" },
-	TrapModel = { config = shared("TrapConfig"), level = "TrapLevel" },
-	ArcherModel = { config = shared("ArcherTowerConfig"), level = "ArcherTowerLevel" },
-	CanonModel = { config = shared("CanonConfig"), level = "CanonLevel" },
-	MortarModel = { config = shared("MortarConfig"), level = "MortarLevel" },
-	MachineGunModel = { config = shared("MachineGunConfig"), level = "MachineGunLevel" },
+	FenceModel = { key = "Fence", config = shared("FenceConfig"), level = "FenceLevel" },
+	TrapModel = { key = "Trap", config = shared("TrapConfig"), level = "TrapLevel" },
+	ArcherModel = { key = "ArcherTower", config = shared("ArcherTowerConfig"), level = "ArcherTowerLevel" },
+	CanonModel = { key = "Canon", config = shared("CanonConfig"), level = "CanonLevel" },
+	MortarModel = { key = "Mortar", config = shared("MortarConfig"), level = "MortarLevel" },
+	MachineGunModel = { key = "MachineGun", config = shared("MachineGunConfig"), level = "MachineGunLevel" },
 }
 
 -- The engineer's multiplier if this player is one, 1 otherwise. ClassService
@@ -76,6 +79,21 @@ function defencePrice.of(name: string): (number?, number?)
 
 	-- Rounded exactly as the server rounds it, so the two agree to the cent
 	return capacity.price, math.floor(capacity.price * priceMultiplier() * 100 + 0.5) / 100
+end
+
+-- The workspace attribute counting the defence picked up as `name` still to
+-- be had for nothing (BarracksService:GiveFree), or nil for one with no
+-- dollar price
+function defencePrice.freeAttribute(name: string): string?
+	local entry = PRICED[name]
+	return entry and "Free" .. entry.key
+end
+
+-- How many of it are still free: each pickup takes one of them before any
+-- money, at no price
+function defencePrice.free(name: string): number
+	local attribute = defencePrice.freeAttribute(name)
+	return attribute and tonumber(workspace:GetAttribute(attribute)) or 0
 end
 
 return defencePrice

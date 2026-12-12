@@ -35,6 +35,8 @@ local ContentProvider = game:GetService("ContentProvider")
 
 local EnemyCombatConfig = shared("EnemyCombatConfig")
 local SoundCatalog = shared("SoundCatalog")
+-- The strikes keep the swing's time, which slows in slow motion
+local worldClock = shared("worldClock")
 
 local WINDUP_SHARE = EnemyCombatConfig.WindupShare
 local DEFAULT_FIRE_RATE = EnemyCombatConfig.DefaultFireRate
@@ -448,12 +450,15 @@ function zombieSounds.spawned(entity)
 end
 
 -- The state the server moved a zombie to. Attack starts its strikes, timed as
--- the renderer's swing -- each kind's ATTACK_LEAD ahead of it; anything else
+-- the renderer's swing, on the world's clock -- each kind's ATTACK_LEAD ahead
+-- of it, heard time, so less of the world's while it is slowed; anything else
 -- stops them.
 function zombieSounds.stateChanged(entity, state: string)
 	if state == "Attack" then
 		local fireRate = entity.fireRate or DEFAULT_FIRE_RATE
-		entity.strikeAt = os.clock() + fireRate * WINDUP_SHARE - (ATTACK_LEAD[entity.name] or 0)
+		entity.strikeAt = worldClock.now()
+			+ fireRate * WINDUP_SHARE
+			- (ATTACK_LEAD[entity.name] or 0) * worldClock.scale()
 	else
 		entity.strikeAt = nil
 	end
@@ -572,7 +577,8 @@ function zombieSounds.falls(kind: string, position: Vector3, landsIn: number)
 	if not (key and caps) then
 		return
 	end
-	task.delay(math.max(landsIn - FALL_IMPACT, 0), function()
+	-- The fall is on the world's clock (RenderDestroy), the lead is heard time
+	worldClock.delay(math.max(landsIn - FALL_IMPACT * worldClock.scale(), 0), function()
 		if readySounds[key] then
 			playReady(key, position, caps)
 		else
@@ -591,7 +597,7 @@ function zombieSounds.tick(entities, dt: number)
 	strikeClock += dt
 	if strikeClock >= STRIKE_POLL then
 		strikeClock = 0
-		local now = os.clock()
+		local now = worldClock.now()
 		for _, entity in entities do
 			local strikeAt = entity.strikeAt
 			if strikeAt and now >= strikeAt then

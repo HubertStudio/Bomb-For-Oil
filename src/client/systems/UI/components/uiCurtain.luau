@@ -46,6 +46,7 @@ local StarterGui = game:GetService("StarterGui")
 local TextChatService = game:GetService("TextChatService")
 
 local isGunTool = shared("isGunTool")
+local OnboardingPhase = shared("OnboardingPhase")
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -61,6 +62,13 @@ local BACK_IN_HAND = 0.1
 -- The player carrying something (BarracksService, BarrelService): no gun taken
 -- out then -- one taken out sells a defence carried overhead (DefenceController)
 local CARRYING = { "Carry", "Defence", "Barrel" }
+-- Who the gun keeper (BlasterUiController) puts the gun away for, while the
+-- Cutscene place plays its cutscene. The gun is put away and back by it then,
+-- the tool left in the hands: nothing moves in or out of them for anything
+-- else to answer -- the cutscene's server puts the gun straight back in the
+-- hand (CutsceneService), and the two fought over it. Any other time, the
+-- tool goes to the Backpack and back.
+local KEEPER_OWNER = "uiCurtain"
 
 local uiCurtain = {}
 
@@ -87,6 +95,8 @@ local gunAway: Tool? = nil
 local gunCharacter: Model? = nil
 local handsWatch: RBXScriptConnection? = nil
 local handsTurn = 0
+-- The gun keeper the gun was put away with, while it is
+local gunKept = nil
 
 local function keptBy(owner: string, gui: Instance): boolean
 	local keep = keeps[owner]
@@ -102,6 +112,26 @@ local function keptBy(owner: string, gui: Instance): boolean
 end
 
 -- ---------------------------------------------------------------------------- the hands
+
+-- The game's gun keeper (BlasterUiController), if it has a real one -- not the
+-- framework's stand-in for a module it does not have -- and the cutscene is on
+local function gunKeeper()
+	if not OnboardingPhase.isCutscene() then
+		return nil
+	end
+	local ok, keeper = pcall(function()
+		return shared("BlasterUiController")
+	end)
+	if
+		ok
+		and type(keeper) == "table"
+		and not rawget(keeper, "IsFakeModule")
+		and type(rawget(keeper, "setAway")) == "function"
+	then
+		return keeper
+	end
+	return nil
+end
 
 -- The gun in `character`'s hands, if one is, put away -- and kept as the one to
 -- come back
@@ -145,9 +175,16 @@ local function emptyHands(owner: string)
 	if not first then
 		return
 	end
+	handsTurn += 1
+	-- Put away by the gun keeper, if there is one (KEEPER_OWNER)
+	local keeper = gunKeeper()
+	if keeper then
+		gunKept = keeper
+		keeper.setAway(KEEPER_OWNER, true)
+		return
+	end
 	-- A gun still waiting to come back stays the one to (gunAway), unless the
 	-- character it was put away from is gone
-	handsTurn += 1
 	local character = LocalPlayer.Character
 	if gunCharacter ~= character then
 		gunAway, gunCharacter = nil, nil
@@ -188,6 +225,18 @@ local function freeHands(owner: string)
 	end
 	handsTurn += 1
 	local turn = handsTurn
+	-- Put away by the gun keeper: drawn again BACK_IN_HAND later, unless hidden
+	-- again meanwhile
+	local keeper = gunKept
+	if keeper then
+		gunKept = nil
+		task.delay(BACK_IN_HAND, function()
+			if turn == handsTurn then
+				keeper.setAway(KEEPER_OWNER, false)
+			end
+		end)
+		return
+	end
 	if not gunAway then
 		return
 	end

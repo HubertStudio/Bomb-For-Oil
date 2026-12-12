@@ -18,7 +18,8 @@
 	BackdropFrame.BackdropIcon, TagFrame, NotificationFrame), so those keep their
 	names and classes, and everything else is laid round them. Every size is a
 	share of the perk, outlines included (ScaledSize strokes), so a perk looks the
-	same at any zoom.
+	same at any zoom -- all but its words, a fixed TextSize, which on a touch
+	screen dressScreen sizes to the zoom.
 
 	  treeSkin.dressTemplate(perkTree)  before PerkTreeService is first required:
 	                                    every perk is cloned from the template as
@@ -39,6 +40,7 @@
 	check before it opens the next perk reads the same price.
 ]=]
 
+local ContextActionService = game:GetService("ContextActionService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -268,6 +270,11 @@ local ZOOM_STEP, ZOOM_MIN, ZOOM_MAX = 1 / 5, 0.75, 3.5
 local TOUCH_ZOOM_MIN = 0.4
 -- Kept each frame the tree is up, after the input that may have zoomed it
 local ZOOM_BIND = "TreeZoom"
+-- While the tree is up it keeps the wheel and the fingers from the
+-- character's camera (dressScreen): this action takes them, just under the
+-- move thumbstick's (High), which passes on every finger it doesn't walk with
+local KEEP_INPUT = "TreeKeepInput"
+local KEEP_INPUT_PRIORITY = Enum.ContextActionPriority.High.Value - 1
 
 local HINT_MOUSE = "Drag to look around  \u{00B7}  Scroll to zoom"
 -- (in the hint's 508 design pixels at its size: this is 485)
@@ -620,7 +627,16 @@ function treeSkin.dressTemplate(perkTree: Instance)
 		warn("[Tree] no PerkTree.Visuals.PerkNodeTemplate to dress -- the tree keeps the package's look")
 	end
 
+	-- Still in the package -- or in PlayerGui already, should something have
+	-- required the service before this ran (TutorialController did, at its
+	-- load, till it asked for the service only once needed): the service
+	-- moves it there as it loads. Its perks, cloned from the template as it
+	-- was then, are dressed one by one (dressTree).
 	local gui = visuals and visuals:FindFirstChild("PerkTreeUI")
+	if not gui then
+		local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		gui = playerGui and playerGui:FindFirstChild("PerkTreeUI")
+	end
 	if not gui or not gui:IsA("ScreenGui") then
 		return
 	end
@@ -1257,10 +1273,50 @@ function treeSkin.dressScreen(service)
 		local start = canvas.Size.X.Scale
 		local zoom = start
 		local bound = false
+
+		-- The perks' words zoom with them on a touch screen (the user, 12-07:
+		-- "now on mobile, for the upgrade tree, the text label of each upgrade
+		-- is scaled based on scroll and it shouldnt, it should always be the
+		-- same size" -- the same size beside its perk at any zoom, as on a
+		-- computer). Their words are a fixed TextSize, not TextScaled: words()
+		-- turns TextWrapped off after TextScaled on, and Roblox turns TextScaled
+		-- off with it. On a computer that hardly shows, but pinched out on a
+		-- phone the names and prices stayed big over their shrunken ribbons
+		-- and chips. So there each label in the tree is drawn at the size it
+		-- opens at times zoom / start, to the nearest whole size (TextSize keeps
+		-- to whole numbers). Any touch screen, touchOnly() or not: Studio's
+		-- phone emulator says in some runs that it has a keyboard and a mouse
+		-- too.
+		local wordSizes: { [TextLabel]: number } = {}
+		local wordShare = 1
+		local function sizeWords(label: TextLabel)
+			label.TextSize = math.max(1, math.round(wordSizes[label] * wordShare))
+		end
+		local function trackWords(instance: Instance)
+			if instance:IsA("TextLabel") and not wordSizes[instance] then
+				wordSizes[instance] = instance.TextSize
+				sizeWords(instance)
+			end
+		end
+		for _, instance in canvas:GetDescendants() do
+			trackWords(instance)
+		end
+		canvas.DescendantAdded:Connect(trackWords)
+		canvas.DescendantRemoving:Connect(function(instance)
+			wordSizes[instance :: any] = nil
+		end)
+
 		local function apply()
 			local size = UDim2.fromScale(zoom, zoom)
 			if canvas.Size ~= size then
 				canvas.Size = size
+			end
+			local share = if UserInputService.TouchEnabled and zoom > 0 then zoom / start else 1
+			if share ~= wordShare then
+				wordShare = share
+				for label in wordSizes do
+					sizeWords(label)
+				end
 			end
 		end
 		UserInputService.InputChanged:Connect(function(input)
@@ -1305,6 +1361,17 @@ function treeSkin.dressScreen(service)
 			end
 		end)
 
+		-- The wheel and the fingers are the tree's alone while it is up (the
+		-- user, 12-07: "once you scroll in the UI of the upgrade tree it should
+		-- only scroll that, not also the camera of the player"). The character's
+		-- camera reads the wheel (PointerAction) and the fingers (InputBegan,
+		-- InputChanged) unless something took them first, so KEEP_INPUT takes
+		-- them, as the barracks map takes the wheel. The tree's own zoom, pinch
+		-- and drag above listen to UserInputService, which still hears them.
+		local function keepInput()
+			return Enum.ContextActionResult.Sink
+		end
+
 		service.visibilityChanged:Connect(function(visible: boolean)
 			if visible then
 				zoom = start
@@ -1321,10 +1388,19 @@ function treeSkin.dressScreen(service)
 				if not bound then
 					bound = true
 					RunService:BindToRenderStep(ZOOM_BIND, Enum.RenderPriority.Input.Value + 1, apply)
+					ContextActionService:BindActionAtPriority(
+						KEEP_INPUT,
+						keepInput,
+						false,
+						KEEP_INPUT_PRIORITY,
+						Enum.UserInputType.MouseWheel,
+						Enum.UserInputType.Touch
+					)
 				end
 			elseif bound then
 				bound = false
 				RunService:UnbindFromRenderStep(ZOOM_BIND)
+				ContextActionService:UnbindAction(KEEP_INPUT)
 			end
 		end)
 	end

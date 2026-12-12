@@ -46,10 +46,18 @@ return {
 	--   waves 10-30  steep: a careful beginner tops out around wave 30
 	--   wave 30+     slow (+1.25 a wave): an expert's extra damage carries
 	--                them past the hour mark
+	--
+	-- Waves 4-10 cut down here, the tutorial's place (the user, 12-10: "nerf
+	-- the numbers of zombies in each wave 4-10, to progress smoother"): 9 up
+	-- to 14 of the full ones a wave, and 18 on wave 10 (were 13-18, and 40);
+	-- the totals are FodderCurve's, below. Waves 1-3 as they were, for PLAY
+	-- AGAIN, where the tutorial's do not come.
 	CountCurve = {
 		{ 1, 10 },
-		{ 9, 18 },
-		{ 10, 40 },
+		{ 3, 12 },
+		{ 4, 9 },
+		{ 9, 14 },
+		{ 10, 18 },
 		{ 11, 20 },
 		{ 19, 28 },
 		{ 20, 60 },
@@ -131,6 +139,42 @@ return {
 	-- it is still night. Calling Day in that gap brings it straight away.
 	WaveDelay = 5,
 
+	-- THE CUTSCENE (the Cutscene place, before its tutorial: OnboardingPhase)
+	-- has no waves: its zombies come out one after another for as long as
+	-- anyone is alive, never the Boss -- from the cutscene's own enemies
+	-- (ServerStorage.CutsceneEnemies), whose costs make its ladder.
+	--
+	-- The zombie costs are unlocked one by one, cheapest first: every distinct
+	-- Cost among them is a rung, unlocked along the fight's clock below. Each
+	-- zombie is one of those unlocked so far: split by class by ClassShares
+	-- below (each class's Max), and each class's among its unlocked enemies by
+	-- Priority.
+	--
+	-- As the cutscene ends, CutsceneStart of the cheapest are standing at the
+	-- spawn already, with no rise out of the ground. Then the stream, one at a
+	-- time, up to the rush: one every StreamRushInterval seconds -- 0.1 is ten
+	-- a second.
+	CutsceneStart = 10,
+	StreamRushInterval = 0.1,
+
+	-- The cutscene's fight by the clock instead (the user, 12-10: "shorten the
+	-- time till big rush and smoothen it, i dont want to suddenly have a big
+	-- rush, for first 20 seconds should be really easy"; then: "give them easy
+	-- first 10 seconds, instead of 20", "buildup should be 15 seconds"), from
+	-- the stream's start (NPCService:_startStream):
+	--   0 to CutsceneEasySeconds: the cheapest only, one every
+	--     CutsceneEasyInterval -- easy;
+	--   then to CutsceneRushSeconds: built up smoothly, the dearer costs
+	--     coming in along the way and the pace quickening from the easy one to
+	--     the rush's (StreamRushInterval), the dearest last;
+	--   then the rush till the zombies get them -- no forced end (the user).
+	CutsceneEasySeconds = 10,
+	CutsceneEasyInterval = 2,
+	CutsceneRushSeconds = 25,
+	-- The most on the field at once: at it, the stream waits for kills, at
+	-- its own pace still
+	StreamMaxAlive = 500,
+
 	-- Seconds after a wave starts before it can be skipped (the SkipWave
 	-- button): the next wave comes then and there, on top of whatever is still
 	-- alive of this one. Never while a wave is still coming out.
@@ -155,11 +199,109 @@ return {
 	Boss = "KingHajdhal",
 	BossEvery = 10,
 
-	-- How much of its base Health each boss after the first adds. At 1 the
-	-- boss has its Health on wave 10, twice that on wave 20, three times on
-	-- wave 30 -- so it stays a fight for a player who has maxed their gun.
-	-- 0 for the same boss every time.
-	BossHealthGrowth = 1,
+	-- How much of its base Health each boss after the first adds. At 2 (12-06,
+	-- the user: "10k, then plus 20k: the second boss has 30k, the third 50k")
+	-- the boss has 10k on wave 10, 30k on wave 20, 50k on wave 30, 590k on
+	-- wave 300. Was 1 (10k, 20k, 30k). 0 for the same boss every time.
+	BossHealthGrowth = 2,
+
+	-- And it grows in size with it: each boss after the first is this much
+	-- bigger than the base model (+5% a boss), up to BossScaleMax times. The
+	-- base boss is ~25 studs tall and the hall door ~36, so past ~1.4 its head
+	-- goes through the hall roof once it walks in to the tank.
+	BossScaleGrowth = 0.05,
+	BossScaleMax = 2,
+
+	-- ZOMBIES TOUGHEN UP (12-06, the user: "increase the HP of the zombies by
+	-- 1% every wave from wave 25"): every zombie but the boss has this much
+	-- more of its Health per wave past HealthGrowthFrom, on a straight line
+	-- (not compounding): +10% on wave 35, +100% on 125, +275% on 300.
+	HealthGrowthFrom = 25,
+	HealthGrowthPerWave = 0.01,
+
+	-- LEVEL 1 ZOMBIES COME IN FOURS (12-06, the user: more level 1 zombies in
+	-- the first waves, more satisfying, not harder): every SplitEnemy the wave
+	-- plans spawns as SplitCount of them, each with 1 / SplitCount of its
+	-- Health, damage and bones. At 4 a 100 HP Blime is four 25 HP ones: one
+	-- T1 shot (35) each, so a wave has twice the zombies of the pairs but the
+	-- same shots to clear, total health, damage and bones. Was 2 (pairs, 50 HP
+	-- = two shots). Nil SplitEnemy for none.
+	SplitEnemy = "Blime",
+	SplitCount = 4,
+
+	-- EARLY FODDER (12-06, the user: "wave 5 60, wave 7 65, wave 9 75"): up
+	-- to FodderUntil, a wave short of FodderCurve's count ({ wave, zombies },
+	-- straight lines between) is topped up to it with split SplitEnemy
+	-- (one-shot 25 HP Blimes). The planner swaps Blimes for Blooms and
+	-- Mirojanes from wave 5, so the top-up is what keeps the horde growing.
+	FodderUntil = 9,
+	--
+	-- Lower here, the tutorial's place (the user, 12-10: "wave 4 should have
+	-- like 25, wave 5 like 35 and smooth it on until 75 zombies on the last
+	-- wave"): 25, 35, then 8 more a wave -- 43, 51, 59, 67 -- to the first
+	-- boss wave's 75 (FirstBossWaveFloor). Were 55 up to 75, and 90. PLAY
+	-- AGAIN's first waves 14, 17, 20 (were 40 to 50).
+	FodderCurve = {
+		{ 1, 14 },
+		{ 3, 20 },
+		{ 4, 25 },
+		{ 5, 35 },
+		{ 9, 67 },
+	},
+
+	-- MID-GAME HORDE (12-06, the user: "from wave 11 to 30 there must always
+	-- be a good bunch of level 1"): from FodderExtraFrom to FodderExtraUntil
+	-- every wave gets FodderExtraCurve's count of split SplitEnemy (one-shot
+	-- Blimes) ON TOP of what it plans: 55 on wave 11, 45 on 20, 30 on 30, then
+	-- none -- the late waves are left to get hard. Easy kills: on wave 11 they
+	-- add ~18% to the wave's health, on wave 30 ~2%.
+	FodderExtraFrom = 11,
+	FodderExtraUntil = 30,
+	FodderExtraCurve = {
+		{ 11, 55 },
+		{ 20, 45 },
+		{ 30, 30 },
+	},
+
+	-- BOSS WAVE HORDE (12-06, the user: "for the boss ... 90, no more"): a
+	-- boss wave with fewer than BossWaveFloor zombies (the boss not counted)
+	-- is topped up to it with fodder: split Blimes, and BossFodderBloomShare
+	-- of them Blooms (FodderSecond, 200 HP) -- easy kills that make the boss
+	-- arrive with a crowd. Waves already that big get nothing.
+	BossWaveFloor = 90,
+	-- The first boss wave's own, here (wave 10, the user, 12-10): 75, on from
+	-- wave 9's 67, rather than 90. Later boss waves keep BossWaveFloor.
+	FirstBossWaveFloor = 75,
+	FodderSecond = "Bloom",
+	BossFodderBloomShare = 1 / 3,
+
+	-- WHERE THE HORDE GATHERS (12-06, the user: spawn them farther so a horde
+	-- forms, and the boss wave's zombies with the boss): zombies come out
+	-- around a point SpawnFromFront studs back along the ZombiePart from its
+	-- edge nearest the tank (was 0: right at that edge), and on a boss wave
+	-- around the BossPart instead (BossWaveAtBoss), so the whole wave walks
+	-- the lane together. SpawnDensity still decides how tightly they pack.
+	SpawnFromFront = 100,
+	BossWaveAtBoss = true,
+
+	-- MINI BOSSES (12-06, the user: "from wave 15 ... take one zombie type,
+	-- 2x to 3x his size, 5x more HP ... the higher the waves, the more mini
+	-- boss"): from MiniBossFrom, MiniBossFirst of the wave's zombies are
+	-- picked at random to come out as mini bosses, and one more every
+	-- MiniBossEvery waves after (wave 15: 1, 20: 2, 25: 3 ... 100: 18), never
+	-- more than MiniBossMaxShare of the wave. A mini boss is drawn
+	-- MiniBossScale times bigger (rolled between the two), with
+	-- MiniBossHealth times the health and MiniBossReward times the bones.
+	-- Types in MiniBossSkip are never picked (a giant bomber still only
+	-- blows up once).
+	MiniBossFrom = 15,
+	MiniBossFirst = 1,
+	MiniBossEvery = 5,
+	MiniBossMaxShare = 0.15,
+	MiniBossScale = { 2, 3 },
+	MiniBossHealth = 5,
+	MiniBossReward = 5,
+	MiniBossSkip = { Bomber = true },
 
 	-- THE RUN LOST: when the tank is destroyed the zombies still standing burn
 	-- down over a few seconds instead of vanishing. Every SunriseTickInterval

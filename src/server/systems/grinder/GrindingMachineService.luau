@@ -21,6 +21,9 @@ local increaseGrinding = shared("increaseGrinding")
 
 local ns = Net.Server("GrindingMachines")
 local grind = ns:Rpc("Grind")
+-- The level every client builds the grinder at (GrindingMachineController);
+-- the same event increaseGrinding fires on an upgrade
+local increaseGrinderModel = ns:Event("IncreaseGrindingMachineModel")
 
 local GrindingMachineService = {
     
@@ -31,6 +34,19 @@ local GrindingMachineService = {
 
 function GrindingMachineService:UpgradeGrindingMachine(...)
         return increaseGrinding(self, ...)
+end
+
+--[=[
+	The grinder as it is when a server starts, for the tutorial that follows
+	the cutscene on the same server (CutsceneService): level 0, nothing
+	standing, at its first exchange rate. Every client rebuilds it
+	(GrindingMachineLevel, written first, and IncreaseGrindingMachineModel).
+]=]
+function GrindingMachineService:ResetForTutorial()
+    self._grinderLevel = 0
+    self._grinderExchange = GrindingMachineConfig.Init
+    workspace:SetAttribute("GrindingMachineLevel", 0)
+    increaseGrinderModel:FireAll(0)
 end
 
 function GrindingMachineService:onInit()

@@ -25,7 +25,18 @@ local function shotPitch(gun: Instance?): number
 	return 1 + (step - (SHOT_PITCH_STEPS - 1) / 2) * SHOT_PITCH_STEP
 end
 
+-- Fetched at the first sound, not at load: the blaster's libraries are loaded
+-- where SoundController is not wanted
+local soundController = nil
+
 local function playSoundFromSource(playerTemplate: AudioPlayer, target: Instance)
+	-- Every sound silenced (SoundController:Hush): these go through the Audio
+	-- busses rather than a SoundGroup, so they are held back here instead
+	soundController = soundController or shared("SoundController")
+	if soundController and soundController.IsHushed and soundController:IsHushed() then
+		return
+	end
+
 	local audioPlayer = playerTemplate:Clone()
 	audioPlayer.Volume *= VOLUME_BOOST[playerTemplate.Name] or 1
 	-- A shot (one of the gun's Sounds.Shoot), at its gun's own pitch

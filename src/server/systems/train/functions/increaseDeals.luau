@@ -25,6 +25,9 @@ return function(self,user)
 
         self._trainLevel  = self._trainLevel + 1
         self._priceRange  = TrainConfig.Capacity[self._trainLevel].amount
+        -- The level itself, as the barracks and grinder publish theirs: what a
+        -- player joining later builds the train at
+        workspace:SetAttribute("TrainLevel", self._trainLevel)
         self:_publishBestPrice()
 
         self._price = math.floor(RNG:NextNumber(self._priceRange.Min, self._priceRange.Max) * 100) / 100

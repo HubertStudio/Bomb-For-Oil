@@ -46,6 +46,14 @@ local function toolNamed(name: string): Tool?
 	return nil
 end
 
+-- `tool` in `slot`: its still picture (itemViewport.still), or its 3D model
+-- where it has none -- a live view costs the GPU every frame it is up
+local function showTool(slot: GuiObject, tool: Tool)
+	if not itemViewport.still(slot, tool) then
+		itemViewport.tool(slot, tool)
+	end
+end
+
 -- Shows in `slot` the tool Satchel has put in it, or nothing once it is empty
 function HotbarViewportController:_refresh(slot: GuiObject, label: TextLabel)
 	local name = label.Text
@@ -70,7 +78,7 @@ function HotbarViewportController:_refresh(slot: GuiObject, label: TextLabel)
 	end
 
 	self._showing[slot] = tool
-	itemViewport.tool(slot, tool)
+	showTool(slot, tool)
 	-- The model says what it is: no name written over it
 	label.TextTransparency = 1
 
@@ -81,7 +89,7 @@ function HotbarViewportController:_refresh(slot: GuiObject, label: TextLabel)
 	-- A gun shows the skin the server put on it (itemViewport.tool), and again
 	-- whenever the server changes it -- a skin put on in the shop
 	self._skinWatch[slot] = tool:GetAttributeChangedSignal("SkinTexture"):Connect(function()
-		itemViewport.tool(slot, tool)
+		showTool(slot, tool)
 	end)
 	self._goneWatch[slot] = tool.AncestryChanged:Connect(function(_, parent)
 		if parent == nil then

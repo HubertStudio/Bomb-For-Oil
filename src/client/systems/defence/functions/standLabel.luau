@@ -37,6 +37,11 @@
 	tycoon's, and the tesla tower's -- and with each locked defence's ghost
 	(UnlockGhostController; the user, 12-03: "locked defences should also have
 	this billboard").
+
+	Under a bought defence's name, smaller, its level (LEVELS; the user,
+	12-07: "right under the name of the defense, write smaller the level of
+	the unlocked defense (only for unlocked defenses)"): only on a stand put
+	up with it (pickupStands.add), never on a locked one's ghost.
 ]=]
 
 local standLabel = {}
@@ -126,6 +131,31 @@ local ROW_HEIGHT = 10
 -- 12-03: "double the visible distance")
 local MAX_DISTANCE = 140
 
+--[=[
+	A bought defence's level under its name: "Level 3", the user's own words
+	for it ("Level x"), on a line LEVEL_LINE studs tall -- about half the
+	name's -- LEVEL_GAP under the name's, in its font, colours and outline.
+	Read where the server keeps it for every player, on the workspace, one
+	attribute a kind (LEVELS, as each kind's controller reads it), and kept
+	as it changes; shown from 1 up, a level of 0 being a locked one's.
+
+	The line hangs under the row rather than lifting the name off it: the
+	billboard's foot goes LEVEL_GAP + LEVEL_LINE under the row (`under`), so
+	every name, with a level or without, is still on the row. A stand tall
+	enough to lift the row has its level clear its top too.
+]=]
+local LEVEL_LINE = 0.9
+local LEVEL_GAP = 0.05
+local LEVEL_FORMAT = "Level %d"
+local LEVELS = {
+	FenceModel = "FenceLevel",
+	TrapModel = "TrapLevel",
+	ArcherModel = "ArcherTowerLevel",
+	CanonModel = "CanonLevel",
+	MortarModel = "MortarLevel",
+	MachineGunModel = "MachineGunLevel",
+}
+
 local FONT = Font.new("rbxasset://fonts/families/Merriweather.json", Enum.FontWeight.Bold)
 
 -- The words' dark outline (the user, 12-04: "add some stroke"), the one
@@ -178,8 +208,10 @@ local rowFoot: number? = nil
 type Entry = {
 	gui: BillboardGui,
 	anchor: Attachment,
-	-- The billboard's height in studs: one line or two
+	-- The billboard's height in studs: one line or two, and its level's
 	height: number,
+	-- How far its foot hangs under the row: its level's line, else nothing
+	under: number,
 	floorFoot: number,
 	ownFoot: number,
 	-- The tesla tower's: sets referenceRow, and does not lift the row
@@ -193,9 +225,10 @@ local function footOf(entry: Entry): number
 	return math.max(rowFoot or entry.floorFoot, entry.ownFoot)
 end
 
--- `entry`'s billboard lifted from where it hangs to footOf
+-- `entry`'s billboard lifted from where it hangs to footOf, its level's line
+-- (if it has one) hanging under that
 local function lift(entry: Entry)
-	local up = footOf(entry) + entry.height * 0.5 - entry.anchor.WorldPosition.Y
+	local up = footOf(entry) - entry.under + entry.height * 0.5 - entry.anchor.WorldPosition.Y
 	entry.gui.StudsOffsetWorldSpace = Vector3.new(0, up, 0)
 end
 
@@ -340,6 +373,8 @@ end
 	labels() and in `live`, lifted (lift): its foot on the row, or LABEL_GAP
 	over the stand's top `top` should that reach past it. `floor` is the
 	world height the stand stands on, for the row while there is none yet.
+	`level`, the workspace attribute its level is kept in, puts that under
+	the name (LEVELS).
 ]=]
 local function build(
 	host: BasePart,
@@ -347,7 +382,8 @@ local function build(
 	floor: number,
 	top: number,
 	title: string,
-	gradient: ColorSequence?
+	gradient: ColorSequence?,
+	level: string?
 ): (Attachment, BillboardGui, Entry)
 	local anchor = Instance.new("Attachment")
 	anchor.Name = ATTACHMENT_NAME
@@ -362,9 +398,11 @@ local function build(
 	gui.Archivable = false
 	-- Drawn at the attachment, from out of the stand (see the top)
 	gui.Adornee = anchor
-	-- A line a word, two at most (LINE, TEXT_WIDTH)
+	-- A line a word, two at most (LINE, TEXT_WIDTH), and under them its
+	-- level's, if it has one (LEVEL_LINE), hung under the row (lift)
 	local lines = if title:find(" ") then 2 else 1
-	local width, height = TEXT_WIDTH + PAD * 2, LINE * lines + PAD * 2
+	local under = if level then LEVEL_GAP + LEVEL_LINE else 0
+	local width, height = TEXT_WIDTH + PAD * 2, LINE * lines + under + PAD * 2
 	gui.Size = UDim2.fromScale(width, height)
 	-- Lifted by an offset of the billboard's own (lift), not by the
 	-- attachment: a stand put up at 1% for an upgrade grows the attachment
@@ -375,8 +413,10 @@ local function build(
 		gui = gui,
 		anchor = anchor,
 		height = height,
+		under = under,
 		floorFoot = floor + ROW_HEIGHT,
-		ownFoot = top + LABEL_GAP,
+		-- Its level's line clear of the stand's top too
+		ownFoot = top + LABEL_GAP + under,
 	}
 	lift(entry)
 	live[gui] = entry
@@ -395,7 +435,7 @@ local function build(
 	local text = Instance.new("TextLabel")
 	text.Name = "Text"
 	text.AnchorPoint = Vector2.new(0.5, 0.5)
-	text.Position = UDim2.fromScale(0.5, 0.5)
+	text.Position = UDim2.fromScale(0.5, (PAD + LINE * lines * 0.5) / height)
 	text.Size = UDim2.fromScale(TEXT_WIDTH / width, LINE * lines / height)
 	text.BackgroundTransparency = 1
 	text.FontFace = FONT
@@ -424,6 +464,31 @@ local function build(
 	end
 	text.Parent = gui
 
+	-- Its level under it (LEVELS): drawn as the name is, smaller, and kept
+	-- as it changes, shown from 1 up
+	if level then
+		local levelText = text:Clone()
+		levelText.Name = "Level"
+		levelText.Text = ""
+		levelText.Position = UDim2.fromScale(0.5, (PAD + LINE * lines + LEVEL_GAP + LEVEL_LINE * 0.5) / height)
+		levelText.Size = UDim2.fromScale(TEXT_WIDTH / width, LEVEL_LINE / height)
+		-- One line's outline: its share of this line's height
+		local levelOutline = levelText:FindFirstChildOfClass("UIStroke")
+		if levelOutline then
+			levelOutline.Thickness = STROKE_SHARE
+		end
+		levelText.Parent = gui
+		local function showLevel()
+			local value = tonumber(workspace:GetAttribute(level))
+			levelText.Text = if value and value >= 1 then LEVEL_FORMAT:format(math.floor(value)) else ""
+		end
+		showLevel()
+		local changed = workspace:GetAttributeChangedSignal(level):Connect(showLevel)
+		gui.Destroying:Connect(function()
+			changed:Disconnect()
+		end)
+	end
+
 	gui.Parent = labels()
 	return anchor, gui, entry
 end
@@ -440,11 +505,14 @@ end
 	or else once it does -- a model streamed in before its parts, once its
 	first part is in. The billboard goes with its attachment: with the model,
 	or with what this hands back. Should the part it hangs on go while the
-	stand stays, it is put up again on what is left.
+	stand stays, it is put up again on what is left. `withLevel` (a bought
+	defence's stand: pickupStands.add) puts its level under its name, if
+	its kind has one (LEVELS).
 ]=]
-function standLabel.attach(model: Model, title: string?): () -> ()
+function standLabel.attach(model: Model, title: string?, withLevel: boolean?): () -> ()
 	local words = title or titleOf(model.Name)
 	local gradient = GRADIENTS[model.Name]
+	local level = if withLevel then LEVELS[model.Name] else nil
 	local anchor: Attachment? = nil
 	local gui: BillboardGui? = nil
 	local waiting: { RBXScriptConnection } = {}
@@ -469,7 +537,7 @@ function standLabel.attach(model: Model, title: string?): () -> ()
 		end
 		stopWaiting()
 
-		local madeAnchor, madeGui, entry = build(host, hangFrom, floor, top, words, gradient)
+		local madeAnchor, madeGui, entry = build(host, hangFrom, floor, top, words, gradient, level)
 		anchor, gui = madeAnchor, madeGui
 		-- The tesla tower's name sets the row; a stand taller than it lifts it
 		-- (updateRow); every name up goes onto it

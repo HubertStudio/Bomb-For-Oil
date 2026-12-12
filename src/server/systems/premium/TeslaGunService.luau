@@ -33,6 +33,7 @@
 local ServerStorage = game:GetService("ServerStorage")
 
 local Users = shared("Data")
+local OnboardingPhase = shared("OnboardingPhase")
 local Net = shared("Net")
 local NPCService = shared("NPCService")
 local TeslaTowerConfig = shared("TeslaTowerConfig")
@@ -106,6 +107,11 @@ end
 -- Into the backpack of an owner with a living character, once
 local function give(user)
 	if user:get(FIELD) ~= true then
+		return
+	end
+	-- None while the Cutscene place's cutscene plays: the gun in hand there is
+	-- the cutscene's own (CutsceneService)
+	if OnboardingPhase.isCutscene() then
 		return
 	end
 

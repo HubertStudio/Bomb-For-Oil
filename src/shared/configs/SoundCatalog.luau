@@ -3,9 +3,10 @@
 -- change the catalog and run `python audio/build.py --upload`.
 --
 -- [Key] = how SoundController plays it. Volume is per variant, set so every
--- variant of a category comes out about as loud as the rest of it.
+-- variant of a category comes out about as loud as the rest of it. A variant's
+-- LoopRegion, in seconds, is what of it repeats once it has played from the top.
 
-export type Variant = { Id: string, Volume: number }
+export type Variant = { Id: string, Volume: number, LoopRegion: { number }? }
 export type Entry = {
 	Category: string,
 	Looped: boolean,
@@ -301,6 +302,13 @@ local SoundCatalog: { [string]: Entry } = {
 			{ Id = "rbxassetid://86325722480098", Volume = 0.13 }, -- Low health heartbeat.wav
 		},
 	},
+	SlowMotion = {
+		Category = "UI",
+		Looped = true,
+		Variants = {
+			{ Id = "rbxassetid://107811047269042", Volume = 0.26, LoopRegion = { 2.1, 8.009297 } }, -- Slow motion sound.wav
+		},
+	},
 	PlayerDeath = {
 		Category = "UI",
 		Looped = false,
@@ -343,7 +351,19 @@ local SoundCatalog: { [string]: Entry } = {
 			{ Id = "rbxassetid://113446826582475", Volume = 0.54 }, -- Achievement new.wav
 		},
 	},
-	PipeMoving = {
+
+	-- A tutorial goal met: one soft bell ding with its tick, or its +$
+	-- (TutorialPanel; the user, 12-10: "make each goal feel like a win: a
+	-- sound and a small tick or +$. One effect, kept calm"; their pick, the
+	-- Envato Ding Bell Hit). A little under the other UI sounds: the
+	-- catalog's loudness match (audio/build.py) gives it 0.27
+	GoalDone = {
+		Category = "UI",
+		Looped = false,
+		Variants = {
+			{ Id = "rbxassetid://137256866161606", Volume = 0.22 }, -- Tutorial goal done.wav
+		},
+	},	PipeMoving = {
 		Category = "World",
 		Looped = false,
 		RollOff = { 8, 100 },

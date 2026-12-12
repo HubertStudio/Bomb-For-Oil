@@ -20,13 +20,19 @@
 	(the spawn intro, the barracks map).
 
 	  MagnetOverhead.pull(player, landsAt)   a bone flying in to `player`,
-	                                         landing at `landsAt` (os.clock)
+	                                         landing at `landsAt`
+	                                         (worldClock.now)
+
+	In the Tutorial it keeps the world's clock, as the bones' flight does
+	(RewardsController): slowed in slow motion, so each thump comes as its
+	bone lands.
 ]=]
 
 local ContentProvider = game:GetService("ContentProvider")
 local RunService = game:GetService("RunService")
 
 local Profiler = shared("Profiler")
+local worldClock = shared("worldClock")
 
 -- The magnet: a horseshoe drawn in the lobby art's Wild West materials (worn
 -- red paint over forged iron, brass straps with rivets, worn steel tips;
@@ -137,7 +143,7 @@ local function unbuild(state)
 end
 
 local function step(dt: number)
-	local now = os.clock()
+	local now = worldClock.now()
 
 	for player, state in shown do
 		-- Up while bones are coming, and a moment after; down after that
@@ -197,13 +203,13 @@ local function step(dt: number)
 end
 
 --[=[
-	A bone flying in to `player`, landing at `landsAt` (os.clock): the magnet
+	A bone flying in to `player`, landing at `landsAt` (worldClock.now): the magnet
 	is up over their head until a moment after it lands, and thumps as it does.
 ]=]
 function MagnetOverhead.pull(player: Player, landsAt: number)
 	local state = shown[player]
 	if not state then
-		state = { level = 0, holdUntil = 0, landings = {}, since = os.clock() }
+		state = { level = 0, holdUntil = 0, landings = {}, since = worldClock.now() }
 		shown[player] = state
 	end
 

@@ -23,6 +23,9 @@ return function(self,user)
         self._tankCapacity  = TankStorageConfig.Capacity[self._tankStorageLevel].amount
 
         workspace:SetAttribute("TankCapacity", self._tankCapacity)
+        -- The level itself, as the barracks and grinder publish theirs: what a
+        -- player joining later builds the tank at
+        workspace:SetAttribute("TankStorageLevel", self._tankStorageLevel)
 
         -- The same upgrade makes the tank tougher. Refilled to its new maximum,
         -- as the separate hitpoints upgrade this replaces always did.

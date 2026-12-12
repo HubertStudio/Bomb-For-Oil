@@ -74,7 +74,15 @@ local RewardsService = {
 
 	-- How many drops are in _drops, against RewardConfig.MaxOnMap
 	_count = 0,
+
+	-- Every drop kept on the map till it is taken, none written off (KeepDrops)
+	_keep = false,
 }
+
+-- How many drops are lying on the map, not yet taken
+function RewardsService:GetDropCount(): number
+	return self._count
+end
 
 --[=[
 	The drop lying nearest to `position`, across the ground. Height is left out:
@@ -134,9 +142,29 @@ function RewardsService:Drop(position: Vector3, amount: number)
 end
 
 --[=[
+	Drops kept on the map till they are taken, never written off, for as long
+	as `keep` holds -- through the tutorial, which waits on the player picking
+	its bones up. Let go, those still lying there last a RewardConfig.Lifetime
+	from then, as if new.
+]=]
+function RewardsService:KeepDrops(keep: boolean)
+	self._keep = keep
+	if keep then
+		return
+	end
+	local expiresAt = os.clock() + RewardConfig.Lifetime
+	for _, drop in self._drops do
+		drop.expiresAt = expiresAt
+	end
+end
+
+--[=[
 	Clears out drops nobody came for.
 ]=]
 function RewardsService:_sweep()
+	if self._keep then
+		return
+	end
 	local now = os.clock()
 
 	for id, drop in self._drops do

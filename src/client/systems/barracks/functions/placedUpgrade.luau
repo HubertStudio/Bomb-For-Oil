@@ -40,6 +40,7 @@ local BarrackConfig = shared("BarrackConfig")
 local Classes = shared("Classes")
 local defenceLevelPrice = shared("defenceLevelPrice")
 local totemBoost = shared("totemBoost")
+local barracksBoost = shared("barracksBoost")
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -199,7 +200,8 @@ function placedUpgrade.readKind(key: string?)
 	local config = kind.config
 	local unlocked = math.min(tonumber(workspace:GetAttribute(kind.unlocked)) or 0, config.MaxLevel)
 	local stats = config.Capacity[math.max(unlocked, 1)]
-	local hitpoints = if stats then tonumber(stats.hitpoints) or 0 else 0
+	-- With the barracks boost its kind gets in this round (barracksBoost)
+	local hitpoints = if stats then (tonumber(stats.hitpoints) or 0) * barracksBoost.multiplier(key, "hitpoints") else 0
 	local dollars = tonumber(workspace:GetAttribute("Dollars")) or 0
 	local info = {
 		key = key,
@@ -284,11 +286,25 @@ function placedUpgrade.rows(info): { { name: string, art: string, now: string, a
 	local function upTo(field: string): number?
 		return nextStats and positive(nextStats[field]) or nil
 	end
-	add("DAMAGE", "g_fire", positive(now.damage), upTo("damage"), if turret then perSecond else number)
+	-- Damage and health with the barracks boost its kind gets in this round
+	-- (barracksBoost), as the server gives them to the ones standing
+	local damageBy = if info.key then barracksBoost.multiplier(info.key, "damage") else 1
+	local healthBy = if info.key then barracksBoost.multiplier(info.key, "hitpoints") else 1
+	local function boosted(value: number?, by: number): number?
+		return if value then value * by else nil
+	end
+	add(
+		"DAMAGE",
+		"g_fire",
+		boosted(positive(now.damage), damageBy),
+		boosted(upTo("damage"), damageBy),
+		if turret then perSecond else number
+	)
 	add("FIRE RATE", "g_clock", positive(now.firerate), upTo("firerate"), perSecond)
 	add("BLAST", "bomb", positive(now.blast), upTo("blast"), number)
 	add(if turret then "RANGE" else "RADIUS", "g_pin", positive(now.radius), upTo("radius"), number)
 	if info.maxHitpoints > 0 then
+		local nextHealth = boosted(upTo("hitpoints"), healthBy)
 		table.insert(list, {
 			name = "HEALTH",
 			-- A glyph like the rows over it, not the HUD's red heart (the user,
@@ -298,8 +314,8 @@ function placedUpgrade.rows(info): { { name: string, art: string, now: string, a
 			now = if info.kindCard
 				then number(info.maxHitpoints)
 				else ("%s / %s"):format(number(math.max(info.hitpoints, 0)), number(info.maxHitpoints)),
-			after = if upTo("hitpoints") and upTo("hitpoints") ~= info.maxHitpoints
-				then number(upTo("hitpoints") :: number)
+			after = if nextHealth and cents(nextHealth) ~= cents(info.maxHitpoints)
+				then number(nextHealth)
 				else nil,
 		})
 	end

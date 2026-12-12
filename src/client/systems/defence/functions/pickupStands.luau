@@ -9,7 +9,8 @@
 	TeslaTowerController), on every client, so another player's pickup can fly
 	from the stand it came off: found here by the model's name, near them.
 
-	Each stand has its name over it, on every client (standLabel).
+	Each stand has its name over it, and a defence's level under that, on
+	every client (standLabel).
 
 	While the local player carries a defence taken off a stand, that stand is a
 	see-through ghost on their screen -- taken -- and fills back in once the
@@ -115,8 +116,9 @@ end
 function pickupStands.add(model: Model): () -> ()
 	stands[model] = true
 
-	-- Its name over it
-	local removeLabel = standLabel.attach(model)
+	-- Its name over it, and its level under that: a stand is a bought
+	-- defence's (a locked one's ghost is labelled by UnlockGhostController)
+	local removeLabel = standLabel.attach(model, nil, true)
 
 	-- Rebuilt while its defence is out: taken, like the one it replaced
 	if ghostName and model.Name == ghostName then

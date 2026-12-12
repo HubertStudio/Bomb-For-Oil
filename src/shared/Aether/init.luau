@@ -650,6 +650,16 @@ function Aether.Launch(params: LaunchParams)
 	end
 end
 
+--[=[
+	Whether Launch has finished: every system loaded and started. For code
+	outside the systems that uses the framework (shared) and may run before it
+	is up -- a gun's own script, run as the gun reaches a slow phone's Backpack
+	before the game's client has started (the cutscene's gun's Blaster script).
+]=]
+function Aether.IsRunning(): boolean
+	return Phase == "Running"
+end
+
 Aether.__aether_framework = true
 setmetatable(Aether, Aether)
 

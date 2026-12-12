@@ -24,6 +24,7 @@ local SoundController = shared("SoundController")
 local trainSell = shared("trainSell")
 local trainPayout = shared("trainPayout")
 local trainMarkers = shared("trainMarkers")
+local OnboardingPhase = shared("OnboardingPhase")
 
 local ignorePlayerCollisions = shared("ignorePlayerCollisions")
 
@@ -348,8 +349,12 @@ local TrainController = {
 	_visualDrawn = false,
 	_wheelRoll = nil, -- Heartbeat connection rolling the current visual's wheels
 	-- On joining, the train is kept back at TrainStart, out of the server's
-	-- reach, until the joining cutscene brings it in (ReleaseIntro)
+	-- reach, until the joining cutscene brings it in (ReleaseIntro). Not in the
+	-- Cutscene place's cutscene, which has it parked at the station: there from
+	-- the switch to the tutorial on, for its intro (HoldForIntro)
 	_introHold = true,
+	-- Whether the intro has brought it in already (ReleaseIntro)
+	_introReleased = false,
 }
 
 -- Where the visual stands for the server's train at `pivot`: the level's
@@ -513,6 +518,22 @@ function TrainController:_playArrival(throughMute: boolean?)
 end
 
 --[=[
+	The Cutscene place's switch to the tutorial (OnboardingPhase): the train
+	kept back at TrainStart from now on, as on joining the Tutorial place,
+	till the tutorial's intro brings it in (ReleaseIntro). Once only.
+]=]
+function TrainController:HoldForIntro()
+	if self._introHold or self._introReleased then
+		return
+	end
+	self._introHold = true
+	local enter = enterPivot()
+	if enter then
+		self:_put(enter, true)
+	end
+end
+
+--[=[
 	The joining cutscene's cue: the train, kept back at TrainStart since the
 	player joined, comes in -- driving to wherever the server's is, if it is
 	coming in or at the station; anything else, straight there. From then on
@@ -523,6 +544,7 @@ function TrainController:ReleaseIntro()
 		return
 	end
 	self._introHold = false
+	self._introReleased = true
 
 	-- Not drawn yet (TrainStart had not streamed in): put where it is now
 	if not self._visualDrawn then
@@ -687,9 +709,23 @@ function TrainController:_swapTrainVisual()
 end
 
 function TrainController:onInit()
+	-- The Cutscene place's cutscene: the train parked at the station, not held
+	-- back (HoldForIntro does that at the switch)
+	if OnboardingPhase.isCutscene() then
+		self._introHold = false
+	end
+
 	increaseTrainModel:On(function(level)
+		-- Down a level: the Cutscene place's top train put back for the
+		-- tutorial, under the switch's black (TrainService:ResetForTutorial) --
+		-- the new one straight in, no level-up played
+		local down = level < self._level
 		self._level = level
-		self:_swapTrainVisual()
+		if down then
+			self:_spawnTrainVisual()
+		else
+			self:_swapTrainVisual()
+		end
 	end)
 
 	Observers.observeCharacter(function(player, character)
@@ -810,10 +846,24 @@ function TrainController:onStart()
 	end)
 
 	-- The train drawn from the start, whether or not the server's model has
-	-- streamed in (_place); an upgrade's level swaps it later
+	-- streamed in (_place); an upgrade's level swaps it later. At the level it
+	-- is at: the event only comes with an upgrade, and one before this client
+	-- listened -- the Cutscene place's train, bought to the top as its server
+	-- starts (CutsceneService) -- would otherwise be drawn at level 0
 	task.spawn(function()
 		if not self._visual then
+			local level = workspace:GetAttribute("TrainLevel")
+			if type(level) == "number" then
+				self._level = level
+			end
 			self:_spawnTrainVisual()
+		end
+	end)
+
+	-- The Cutscene place gone on to the tutorial: held back for its intro
+	OnboardingPhase.changed(function(phase)
+		if phase == OnboardingPhase.TUTORIAL then
+			self:HoldForIntro()
 		end
 	end)
 
@@ -899,6 +949,10 @@ function TrainController:onStart()
 		prompt:SetAttribute("UsableWithBarrel", true)
 		-- Looked at and away from with a whoosh (PromptHighlightController)
 		prompt:SetAttribute("ProximitySounds", true)
+		-- Pressed by the click itself, no hold (PromptHighlightController's
+		-- PressOnClick; the user, 12-07: "for fill barrel and sell oil
+		-- actions remove the 0.7s wait time")
+		prompt:SetAttribute("PressOnClick", true)
 		-- Looked at by the platform itself, never by the model round it: with
 		-- the tag on a part loose in the train, that would be the whole train
 		local hitTarget = Instance.new("ObjectValue")

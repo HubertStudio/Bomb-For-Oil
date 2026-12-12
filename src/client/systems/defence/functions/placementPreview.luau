@@ -27,6 +27,11 @@ local placeDefence = ns:Rpc("PlaceDefence")
 
 local LocalPlayer = Players.LocalPlayer
 
+-- Set on the local player while a click is the hold on something to use
+-- rather than the hands' own -- a totem in hand, the dot on it
+-- (PromptHighlightController's PromptClick): no placing then
+local PROMPT_CLICK_ATTRIBUTE = "PromptClick"
+
 local PREVIEW_TRANSPARENCY = 0.5
 
 local VALID_COLOR = Color3.fromRGB(80, 200, 100)
@@ -94,6 +99,11 @@ local PREVIEW_SCALE = 1.02
 -- Local-only player attribute: true from a placement that will be bought again
 -- until that rebuy is answered (see DefenceController:_rebuy)
 local AWAITING_REBUY_ATTRIBUTE = "AwaitingRebuy"
+-- Local-only player attribute: true while only one may go down at a time --
+-- the click's drag along the grid held to its one cell, no line (the
+-- tutorial's first placing, before it shows lines; TutorialController)
+local ONE_AT_A_TIME_ATTRIBUTE = "PlaceOneAtATime"
+
 
 -- Longest a place click waits for an answer before it settles on what the
 -- carry says, in seconds: the reply does not always arrive
@@ -247,6 +257,40 @@ local airborne = {}
 -- What a preview that ended mid-line left up for the next one bought to take
 -- over from -- its trove: the grid, the ghost and the reach, still -- or nil
 local leftover = nil
+
+--[=[
+	THE ASSIST, the tutorial's (tutorialBuildSpot): squares in a line on one
+	surface that the aim is drawn onto. Aimed anywhere near one still free --
+	the aim's ray passing within `reach` studs of the middle of the defence
+	that would stand there, `height` over the square -- and the preview stands
+	on that one, whatever the aim is on, turned as the assist says (R does
+	nothing meanwhile). Held and dragged from one, the line keeps to the
+	assist's squares, in their order: out to the one the aim is nearest, or
+	as far as it has gone across the surface, and only over the free ones
+	next to where it set out. Kept on a square once on it till the aim is
+	ASSIST_LET_GO times as far off, so it does not flick on and off at the
+	edge. Only for a defence one square across.
+
+	`strict` keeps it to the squares, in order: the aim is drawn onto the
+	next of them only -- the first neither taken nor on its way down -- and a
+	drag from it goes on along the rest, never back; aimed anywhere else
+	there is nothing to place, and a click says `refusal`.
+
+	  { surface, cells = { { x, z, taken } }, turns, reach, height, strict, refusal }
+
+	`taken` is the tutorial's to set, as fences land. Read back (assistState):
+	the square the preview stands on (aimed) and whether something is in the
+	way there (blocked); the first and last a drag covers (from, to); and the
+	ones on their way down, thrown or still to go (pending) -- each by its
+	place in `cells`.
+
+	Nil, as it is outside the tutorial: nothing drawn anywhere.
+]=]
+local assist = nil
+local assistNow = { aimed = nil, blocked = false, from = nil, to = nil, pending = {} }
+-- How far over a square its middle is taken to be, without a height given
+local ASSIST_HEIGHT = 2
+local ASSIST_LET_GO = 1.5
 
 -- The preview up now's controls, or nil: callOff (the Drop button, while
 -- lining), and a touch screen's onGrid, touchPress and tapOff (touchBegan,
@@ -440,6 +484,104 @@ local function leaveUp(trove)
 	end)
 end
 
+-- The assist's surface and its frame, or nil with none to draw onto
+local function assistFrame(): (CFrame?, Vector3?)
+	if not assist or not assist.surface:IsDescendantOf(workspace) then
+		return nil, nil
+	end
+	return PlacementGrid.getSurfaceFrame(assist.surface)
+end
+
+--[=[
+	The free square of the assist's nearest the aim along `ray`, by its place
+	in its cells, and within reach of it -- `held`, the one it was on, within
+	ASSIST_LET_GO times that; only from `first` to `last`, when given. Nil
+	for none near enough.
+]=]
+local function assistNearest(
+	ray: Ray,
+	frame: CFrame,
+	size: Vector3,
+	held: number?,
+	first: number?,
+	last: number?
+): number?
+	local origin, direction = ray.Origin, ray.Direction.Unit
+	local height = assist.height or ASSIST_HEIGHT
+	local best, bestAway = nil, math.huge
+	for index = first or 1, last or #assist.cells do
+		local cell = assist.cells[index]
+		if cell.taken then
+			continue
+		end
+		local cframe = PlacementGrid.toWorld(frame, size, cell.x, cell.z, 1, 1)
+		if not cframe then
+			continue
+		end
+		local offset = cframe.Position + cframe.UpVector * height - origin
+		local along = offset:Dot(direction)
+		if along <= 0 then
+			continue
+		end
+		local away = (offset - direction * along).Magnitude
+		local reach = if index == held then assist.reach * ASSIST_LET_GO else assist.reach
+		if away <= reach and away < bestAway then
+			best, bestAway = index, away
+		end
+	end
+	return best
+end
+
+-- The assist's free squares either side of the `index`th, next to it: the
+-- first and the last of them
+local function assistRun(index: number): (number, number)
+	local cells = assist.cells
+	local first, last = index, index
+	while cells[first - 1] and not cells[first - 1].taken do
+		first -= 1
+	end
+	while cells[last + 1] and not cells[last + 1].taken do
+		last += 1
+	end
+	return first, last
+end
+
+-- The next of the assist's squares, in order: the first neither taken nor on
+-- its way down (refreshPending), or nil with none left
+local function assistNext(): number?
+	for index, cell in assist.cells do
+		if not cell.taken and not assistNow.pending[index] then
+			return index
+		end
+	end
+	return nil
+end
+
+-- Which of the assist's squares are on their way down: in the line still to
+-- go, or thrown and not answered
+local function refreshPending()
+	local pending = assistNow.pending
+	table.clear(pending)
+	if not assist then
+		return
+	end
+	for index, cell in assist.cells do
+		if line then
+			for _, queued in line.cells do
+				if queued.surface == assist.surface and queued.cellX == cell.x and queued.cellZ == cell.z then
+					pending[index] = true
+				end
+			end
+		end
+		for _, thrown in airborne do
+			if thrown.surface == assist.surface and thrown.cellX == cell.x and thrown.cellZ == cell.z then
+				pending[index] = true
+			end
+		end
+	end
+end
+
+
 --------------------------------------------------------------------------------
 -- Fingers (a touch screen: see TOUCH_ACTION)
 
@@ -598,6 +740,20 @@ local function startTurning()
 	end
 end
 
+-- Whether a finger landing is the hold on something to use rather than a
+-- press here: a totem in hand, the dot on something, or the finger
+-- (PromptHighlightController:TakesTouch). Looked up as it is asked, not as
+-- this loads.
+local function takesTouch(input: InputObject): boolean
+	local ok, controller = pcall(function()
+		return shared("PromptHighlightController")
+	end)
+	if not ok or type(controller) ~= "table" or type(controller.TakesTouch) ~= "function" then
+		return false
+	end
+	return controller:TakesTouch(input) == true
+end
+
 --[=[
 	A finger landing while a preview is up (TOUCH_ACTION): taken from Roblox's
 	camera -- sunk -- when it lands on the grid, or is one of two turning the
@@ -622,6 +778,12 @@ local function touchBegan(input: InputObject): Enum.ContextActionResult
 	local controls = live
 	local position = input.Position
 	if not controls or position.Y < 0 or isOnThumbstick(position) or onButton(position) then
+		return Enum.ContextActionResult.Pass
+	end
+
+	-- The hold on something to use, a totem in hand: left to that
+	-- (PromptHighlightController:TakesTouch), not pressed here
+	if takesTouch(input) then
 		return Enum.ContextActionResult.Pass
 	end
 
@@ -1186,6 +1348,9 @@ local function start(template: Model, onPlaced: (() -> ())?)
 
 	-- The cell currently aimed at, or nil when the cursor is off any surface
 	local current = nil
+	-- The assist's square the aim was drawn onto last frame, held a little
+	-- longer than it is reached (see the assist)
+	local lastAssisted = nil
 	-- Why nothing is aimed at, when nothing is: "far" for a spot out of
 	-- reach, "nowhere" for not aiming at a spot at all. What a click then says.
 	local aimProblem = "nowhere"
@@ -1230,8 +1395,9 @@ local function start(template: Model, onPlaced: (() -> ())?)
 
 	--[=[
 		How many more of this defence there is money for, past what is already
-		on its way down: the one in the hands, if they are still free, and what
-		the money buys, less what the rest of the line will take.
+		on its way down: the one in the hands, if they are still free, the ones
+		still to be had for nothing (defencePrice.free), and what the money
+		buys, less what the rest of the line will take.
 	]=]
 	local function spare(): number
 		local _, cost = defencePrice.of(defenceKey)
@@ -1240,7 +1406,10 @@ local function start(template: Model, onPlaced: (() -> ())?)
 		end
 		local inHands = if stopped or inFlight or placedHere then 0 else 1
 		local queued = if line and line.key == defenceKey then #line.cells else 0
-		return inHands + math.floor((tonumber(workspace:GetAttribute("Dollars")) or 0) / cost) - queued
+		return inHands
+			+ defencePrice.free(defenceKey)
+			+ math.floor((tonumber(workspace:GetAttribute("Dollars")) or 0) / cost)
+			- queued
 	end
 
 	--[=[
@@ -1405,6 +1574,66 @@ local function start(template: Model, onPlaced: (() -> ())?)
 	end
 
 	--[=[
+		A drag set out from one of the assist's squares keeps to them (see the
+		assist): the step from that square to the next one toward where the
+		aim has gone (stepX, stepZ), how many squares along it has got (steps)
+		and which way along the assist's cells that is (1 or -1) -- out to the
+		free one the aim is nearest, or else as far as it has gone across the
+		surface (dx, dz, in cells), over the free ones next to the first only.
+		Nil for any other drag.
+	]=]
+	local function assistAlong(
+		drag,
+		ray: Ray,
+		surfaceCFrame: CFrame,
+		surfaceSize: Vector3,
+		dx: number,
+		dz: number,
+		crossed: boolean
+	)
+		drag.assistTo = nil
+		local start = drag.assistIndex
+		if not start or not assist or drag.surface ~= assist.surface then
+			return nil
+		end
+		local cells = assist.cells
+		local from = cells[start]
+		if not from or from.taken then
+			return nil
+		end
+
+		local first, last = assistRun(start)
+		-- Strict, on from it only, never back
+		if assist.strict then
+			first = start
+		end
+		local reached = assistNearest(ray, surfaceCFrame, surfaceSize, drag.assistReached, first, last)
+		if not reached and crossed then
+			-- The way from one of them to the next, on the grid
+			local ax, az = 0, 0
+			if cells[start + 1] then
+				ax, az = cells[start + 1].x - from.x, cells[start + 1].z - from.z
+			elseif cells[start - 1] then
+				ax, az = from.x - cells[start - 1].x, from.z - cells[start - 1].z
+			end
+			reached = math.clamp(start + math.round(dx * ax + dz * az), first, last)
+		elseif not reached then
+			-- The aim off the surface altogether -- up at the sky -- the line
+			-- stays as far as it had got
+			reached = math.clamp(drag.assistReached or start, first, last)
+		end
+		drag.assistReached = reached
+
+		local count = reached - start
+		if count == 0 then
+			return 0, 0, 0, 1
+		end
+		local way = if count > 0 then 1 else -1
+		local toward = cells[start + way]
+		return toward.x - from.x, toward.z - from.z, math.abs(count), way
+	end
+
+	--[=[
 		The cells from where `drag` started to the one under the aim, along
 		whichever of the grid's two ways it has gone further, a footprint apart
 		-- each with what stops it going down: "blocked", something in the way
@@ -1419,12 +1648,15 @@ local function start(template: Model, onPlaced: (() -> ())?)
 		-- top, wherever the cursor is -- over a defence, off the edge -- so the
 		-- line keeps up with it
 		local endX, endZ = drag.cellX, drag.cellZ
+		-- Whether the aim crosses the surface's top at all
+		local crossed = false
 		local normal = surfaceCFrame.UpVector
 		local facing = ray.Direction:Dot(normal)
 		if math.abs(facing) > 1e-4 then
 			local top = surfaceCFrame * Vector3.new(0, surfaceSize.Y / 2, 0)
 			local along = (top - ray.Origin):Dot(normal) / facing
 			if along > 0 then
+				crossed = true
 				endX, endZ = PlacementGrid.toCell(
 					surfaceCFrame,
 					surfaceSize,
@@ -1441,17 +1673,27 @@ local function start(template: Model, onPlaced: (() -> ())?)
 			drag.cellX, drag.cellZ = endX, endZ
 		end
 
-		-- Straight along whichever way it has gone further, never both
+		-- Straight along whichever way it has gone further, never both -- or,
+		-- set out from one of the assist's squares, along them (assistAlong)
 		local dx, dz = endX - drag.cellX, endZ - drag.cellZ
 		local stepX, stepZ, steps = 0, 0, 0
-		if math.abs(dx) >= math.abs(dz) then
+		local railX, railZ, railSteps, railWay = assistAlong(drag, ray, surfaceCFrame, surfaceSize, dx, dz, crossed)
+		if railX then
+			stepX, stepZ, steps = railX, railZ, railSteps
+		elseif math.abs(dx) >= math.abs(dz) then
 			stepX = if dx < 0 then -footX else footX
 			steps = math.round(math.abs(dx) / footX)
 		else
 			stepZ = if dz < 0 then -footZ else footZ
 			steps = math.round(math.abs(dz) / footZ)
 		end
-		steps = if canLine then math.min(steps, LINE_MAX - 1) else 0
+		steps = if canLine and not LocalPlayer:GetAttribute(ONE_AT_A_TIME_ATTRIBUTE)
+			then math.min(steps, LINE_MAX - 1)
+			else 0
+		-- The last of the assist's squares that covers
+		if railX then
+			drag.assistTo = drag.assistIndex + railWay * steps
+		end
 
 		-- How many there is money for, past what is already on its way down
 		local affordable = spare()
@@ -1714,19 +1956,45 @@ local function start(template: Model, onPlaced: (() -> ())?)
 	end
 
 	--[=[
-		What `hit` aims at: the surface to show the grid of, or nil; and the
-		cell to place on, with everything a placement there needs -- or nil,
-		and why ("far", out of reach; "nowhere", off any surface or over its
-		edge).
+		What the aim along `ray`, meeting the world at `hit`, aims at: the
+		surface to show the grid of, or nil; and the cell to place on, with
+		everything a placement there needs -- or nil, and why ("far", out of
+		reach; "assist", kept to the tutorial's squares and not on the next of
+		them; "nowhere", off any surface or over its edge). Near enough one of
+		the tutorial's squares -- `held`, the one it was on, a little further
+		off (see the assist) -- that one, whatever the aim is on: which, the
+		fourth thing returned.
 	]=]
-	local function aimFrom(hit: RaycastResult?): (Instance?, any, string)
+	local function aimFrom(ray: Ray, hit: RaycastResult?, held: number?): (Instance?, any, string, number?)
 		local surface = hit and PlacementGrid.findSurface(hit.Instance, hasPlacementTag)
 		local surfaceCFrame, surfaceSize = nil, nil
-		if surface then
+
+		-- Near enough one of the tutorial's squares, that one, whatever the aim
+		-- is on (see the assist)
+		local assisted = nil
+		local assistCFrame, assistSize = assistFrame()
+		if assistCFrame then
+			local acrossX, acrossZ = PlacementGrid.footprintCells(previewSize, turns)
+			if acrossX == 1 and acrossZ == 1 then
+				-- Strict, the next of them only
+				local only = if assist.strict then assistNext() else nil
+				if only or not assist.strict then
+					assisted = assistNearest(ray, assistCFrame, assistSize, held, only, only)
+				end
+			end
+		end
+		if assisted then
+			surface = assist.surface
+			surfaceCFrame, surfaceSize = assistCFrame, assistSize
+		elseif assist and assist.strict then
+			-- Kept to the tutorial's squares, and not on the next of them:
+			-- nowhere to put it, no grid, and a click says where
+			return nil, nil, "assist", nil
+		elseif surface then
 			surfaceCFrame, surfaceSize = PlacementGrid.getSurfaceFrame(surface)
 		end
 		if not surfaceCFrame then
-			return nil, nil, "nowhere"
+			return nil, nil, "nowhere", nil
 		end
 
 		-- How many cells the defence covers as it is currently turned. The
@@ -1734,11 +2002,17 @@ local function start(template: Model, onPlaced: (() -> ())?)
 		-- flush on the grid rather than straddling it.
 		local footX, footZ = PlacementGrid.footprintCells(previewSize, turns)
 
-		local cellX, cellZ = PlacementGrid.toCell(surfaceCFrame, surfaceSize, hit.Position, footX, footZ)
+		local cellX, cellZ
+		if assisted then
+			local cell = assist.cells[assisted]
+			cellX, cellZ = cell.x, cell.z
+		else
+			cellX, cellZ = PlacementGrid.toCell(surfaceCFrame, surfaceSize, hit.Position, footX, footZ)
+		end
 		local cframe = PlacementGrid.toWorld(surfaceCFrame, surfaceSize, cellX, cellZ, footX, footZ)
 		if not cframe then
 			-- Over its edge: the grid, but nothing to place on
-			return surface, nil, "nowhere"
+			return surface, nil, "nowhere", assisted
 		end
 
 		-- Out of reach is nothing to show, not something shown as refused:
@@ -1747,7 +2021,7 @@ local function start(template: Model, onPlaced: (() -> ())?)
 		-- point, which is what the server measures.
 		local root = LocalPlayer.Character and LocalPlayer.Character.PrimaryPart
 		if not root or (cframe.Position - root.Position).Magnitude > PlacementGrid.PLACE_RANGE then
-			return nil, nil, "far"
+			return nil, nil, "far", assisted
 		end
 
 		-- The volume the defence occupies: exactly the part the server will
@@ -1762,6 +2036,7 @@ local function start(template: Model, onPlaced: (() -> ())?)
 			cframe = cframe,
 			footX = footX,
 			footZ = footZ,
+			assistIndex = assisted,
 			-- Laid over that volume the way the placed model is laid over the
 			-- server's part (PlacedDefenceController's alignToPart): its box
 			-- centred on it, turned by the model's Orientation correction.
@@ -1780,7 +2055,7 @@ local function start(template: Model, onPlaced: (() -> ())?)
 		-- Recorded here so the click refuses too, rather than only looking
 		-- wrong.
 		aimed.blocked = isBlocked(volumeCFrame, surface) or claimed(aimed)
-		return surface, aimed, "nowhere"
+		return surface, aimed, "nowhere", assisted
 	end
 
 	trove:Connect(RunService.RenderStepped, function()
@@ -1788,6 +2063,13 @@ local function start(template: Model, onPlaced: (() -> ())?)
 		if stopped then
 			return
 		end
+
+		-- Turned as the tutorial's squares are, while it draws the aim onto
+		-- them (see the assist); and which of them are on their way down
+		if assist and assist.turns then
+			turns = assist.turns
+		end
+		refreshPending()
 
 		-- Carrying on a line laid in one drag: the next of it the moment the
 		-- hands are free -- and aimed, and laid out further, all the while
@@ -1832,10 +2114,15 @@ local function start(template: Model, onPlaced: (() -> ())?)
 			if not idle then
 				dragStep(dragging, ray)
 			end
+			assistNow.aimed = nil
+			assistNow.from = if dragging.assistTo then dragging.assistIndex else nil
+			assistNow.to = dragging.assistTo
 			return
 		end
+		assistNow.aimed, assistNow.from, assistNow.to = nil, nil, nil
 
-		local surface, aimed, problem = aimFrom(hit)
+		local surface, aimed, problem, assisted = aimFrom(ray, hit, lastAssisted)
+		lastAssisted = assisted
 		aimProblem = problem
 
 		-- The hold growing: the ghost, green, from next to nothing to its whole
@@ -1922,6 +2209,8 @@ local function start(template: Model, onPlaced: (() -> ())?)
 			alike ~= nil and alike:GetAttribute("Defence") == MORTAR
 		)
 
+		assistNow.aimed = aimed.assistIndex
+		assistNow.blocked = aimed.blocked
 		tint(if aimed.blocked then INVALID_COLOR else VALID_COLOR)
 		overlay:SetBlocked(aimed.blocked)
 		rangeRing:setBlocked(aimed.blocked)
@@ -1932,6 +2221,10 @@ local function start(template: Model, onPlaced: (() -> ())?)
 	-- successful place, so lining a defence up and then thinking better of it
 	-- still leaves the next one facing the way that was chosen.
 	local function rotate()
+		-- Not while the tutorial's squares turn it (see the assist)
+		if assist and assist.turns then
+			return
+		end
 		turns = (turns + 1) % PlacementGrid.TURNS
 		lastTurns[defenceKey] = turns
 	end
@@ -1960,6 +2253,7 @@ local function start(template: Model, onPlaced: (() -> ())?)
 		notifyError(
 			if why == "far"
 				then "Too far away! Walk closer to place it."
+				elseif why == "assist" and assist and assist.refusal then assist.refusal
 				elseif touchOnly then "You can't place it there! Tap a building spot."
 				else "You can't place it there! Aim at a building spot."
 		)
@@ -1985,6 +2279,8 @@ local function start(template: Model, onPlaced: (() -> ())?)
 			surface = aimed.surface,
 			cellX = aimed.cellX,
 			cellZ = aimed.cellZ,
+			-- Set out from one of the tutorial's squares: along them (assistAlong)
+			assistIndex = aimed.assistIndex,
 			-- A finger's: one laid at a time follows it (dragCells)
 			finger = finger == true,
 			-- What goes down if it is let go before a frame has dragged it
@@ -2014,14 +2310,14 @@ local function start(template: Model, onPlaced: (() -> ())?)
 
 	-- What is under the finger `input`: the surface, the cell (or nil) and why
 	-- not, as aimFrom tells
-	local function underFinger(input: InputObject): (Instance?, any, string)
+	local function underFinger(input: InputObject): (Instance?, any, string, number?)
 		local camera = workspace.CurrentCamera
 		if not camera then
-			return nil, nil, "nowhere"
+			return nil, nil, "nowhere", nil
 		end
 		refreshAimFilter()
-		local _, hit = aimRay(camera, fingerPoint(input))
-		return aimFrom(hit)
+		local ray, hit = aimRay(camera, fingerPoint(input))
+		return aimFrom(ray, hit, nil)
 	end
 
 	-- Whether a finger landing (touchBegan, with this preview up) came down on
@@ -2076,7 +2372,11 @@ local function start(template: Model, onPlaced: (() -> ())?)
 			-- button, hearing the key after this, would find no line and drop it
 			task.defer(callOff)
 		elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
-			press(current)
+			-- Not with a totem in hand and the dot on something to use: the
+			-- click is the hold on that (PromptHighlightController)
+			if LocalPlayer:GetAttribute(PROMPT_CLICK_ATTRIBUTE) ~= true then
+				press(current)
+			end
 		end
 	end)
 
@@ -2147,6 +2447,8 @@ local function start(template: Model, onPlaced: (() -> ())?)
 
 	return function()
 		stopped = true
+		-- Nothing aimed or dragged here any more, as the assist goes
+		assistNow.aimed, assistNow.from, assistNow.to = nil, nil, nil
 		if live == controls then
 			live = nil
 			ContextActionService:UnbindAction(TOUCH_ACTION)
@@ -2183,6 +2485,19 @@ return setmetatable({
 	end,
 	preload = function()
 		InstantSound.preload({ LINE_ADD_SOUND, LINE_REMOVE_SOUND })
+	end,
+	-- The tutorial's squares the aim is drawn onto, or nil to let go of them
+	-- (see the assist)
+	setAssist = function(value)
+		assist = value
+		if not value then
+			assistNow.aimed, assistNow.from, assistNow.to = nil, nil, nil
+			table.clear(assistNow.pending)
+		end
+	end,
+	-- What the preview is doing with them, this frame (see the assist)
+	assistState = function()
+		return assistNow
 	end,
 	controls = function()
 		return live

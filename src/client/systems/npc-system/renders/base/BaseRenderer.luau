@@ -11,6 +11,12 @@ local RecentShots = shared("RecentShots")
 local Electrocution = shared("Electrocution")
 local DamageHighlight = shared("DamageHighlight")
 local Profiler = shared("Profiler")
+-- What the zombie does is timed by the world's clock, which runs slow in slow
+-- motion: its climb out of the ground, and its walk after the server's point
+-- (OnMove's dt is the world's too, NPCSystem). What only paces the work --
+-- how often something far off is posed -- and the shock, the machine gun's
+-- stagger and the death, timed with the effects they belong to, keep real time.
+local worldClock = shared("worldClock")
 -- The camera to judge a zombie by: the player's own, or the Tesla Tower
 -- video's for its zombies (viewCamera)
 local viewCamera = shared("viewCamera")
@@ -722,7 +728,7 @@ function BaseRenderer:SpawnLimbWeight(): number
 	elseif start == nil then
 		return 0
 	end
-	local t = (os.clock() - start) / self.spawnPace * SPAWN_TIME_SCALE
+	local t = (worldClock.now() - start) / self.spawnPace * SPAWN_TIME_SCALE
 	return smoothstep((t - (SPAWN_DURATION - SPAWN_LIMB_BLEND)) / SPAWN_LIMB_BLEND)
 end
 
@@ -1109,14 +1115,14 @@ end
 function BaseRenderer:_applySpawn(pivot: CFrame): CFrame
 	local start = self.spawnStart
 	if start == nil then
-		start = os.clock()
+		start = worldClock.now()
 		self.spawnStart = start
 	elseif start == false then
 		return pivot
 	end
 
 	-- Its own pace, so a wave does not stand up in unison
-	local t = (os.clock() - start) / self.spawnPace * SPAWN_TIME_SCALE
+	local t = (worldClock.now() - start) / self.spawnPace * SPAWN_TIME_SCALE
 	if t >= SPAWN_DURATION then
 		self.spawnStart = false
 		if self.limbs then
@@ -1959,7 +1965,7 @@ end
 	close to the server's point as the old easing did.
 ]=]
 function BaseRenderer:_steer(target: Vector3, dt: number, steer: number): (Vector3, number)
-	local now = os.clock()
+	local now = worldClock.now()
 	local pos = self.movePos
 	if not pos or self.trailCount == 0 then
 		self:_resetSteer(now, target)
@@ -2372,15 +2378,16 @@ function BaseRenderer:OnDespawn()
 	elseif self.killed and self.primary then
 		-- Killed by a blast -- a trap, a mortar shell -- blown up: thrown into
 		-- the air away from where it went off, harder the closer it stood.
-		-- Killed by a tier V gun's bullet, blown up the same way, thrown along
-		-- the bullet's path (RecentShots). Killed by any other hit: knocked
+		-- Killed by a tier II+ gun's bullet, blown up the same way, thrown along
+		-- the bullet's path and higher each tier (RecentShots). Killed by any
+		-- other hit (tier I, Tesla): knocked
 		-- back away from whoever is looking -- the one usually doing the
 		-- shooting, the same way the flinch leans.
 		local position = self.primary.Position
 		local blastAway, blastPower = RecentBlasts.Near(position)
-		local shotAway, shotPower = nil, 0
+		local shotAway, shotPower, shotLift = nil, 0, 1
 		if not blastAway then
-			shotAway, shotPower = RecentShots.Near(if model then tonumber(model.Name) else nil, position)
+			shotAway, shotPower, shotLift = RecentShots.Near(if model then tonumber(model.Name) else nil, position)
 		end
 		local camera = viewCamera.get(position)
 		if blastAway then
@@ -2393,6 +2400,7 @@ function BaseRenderer:OnDespawn()
 				style = "Blasted",
 				away = shotAway,
 				power = shotPower,
+				lift = shotLift,
 				spread = RecentShots.SPREAD,
 				blast = true,
 			}

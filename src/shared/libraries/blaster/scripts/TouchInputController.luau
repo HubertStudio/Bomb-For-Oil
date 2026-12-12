@@ -3,6 +3,7 @@ local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 
 local Constants = shared("Constants")
+local Profiler = shared("Profiler")
 local InputCategorizer = shared("InputCategorizer")
 local disconnectAndClear = shared("disconnectAndClear")
 
@@ -150,9 +151,13 @@ function TouchInputController:setAimCallback(callback: () -> ())
 	self.aimCallback = callback
 end
 
--- The aim button lit while the gun is aimed, dark while it is not
+-- The aim button lit while the gun is aimed, dark while it is not -- looked
+-- for, not indexed: with the screen taken out from under the gun there are
+-- no Buttons, and putting the gun away would throw here, before the rest of
+-- it was put away (ThirdPersonAimController's drawnAims)
 function TouchInputController:setAimShown(on: boolean)
-	local button = self.gui.Buttons:FindFirstChild("AimButton")
+	local buttons = self.gui:FindFirstChild("Buttons")
+	local button = buttons and buttons:FindFirstChild("AimButton")
 	if not button then
 		return
 	end
@@ -262,5 +267,8 @@ function TouchInputController:destroy()
 	self:disable()
 	self.gui:Destroy()
 end
+
+-- Its part in taking the gun out, for the debug profiler
+TouchInputController.enable = Profiler.wrapInner("Blaster.Equip > touch controls", TouchInputController.enable)
 
 return TouchInputController

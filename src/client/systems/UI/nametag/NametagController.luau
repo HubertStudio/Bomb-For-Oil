@@ -12,6 +12,8 @@
 	The settings' Overhead switch (SettingsController; the user, 12-04: "1 toggle button for overhead (visible on
 	invisible, for start should be visible)") puts every tag away on this screen while it is off, our own with
 	them, and brings them back as it is turned on.
+
+	In the Cutscene place every tag is away while its cutscene plays, and back as it ends (CUTSCENE_RUNNING).
 ]=]
 
 local Players = game:GetService("Players")
@@ -27,6 +29,10 @@ local PARTS_WAIT = 10
 
 -- The settings' Overhead switch, on the LocalPlayer (SettingsController): the tags shown unless it is false
 local OVERHEAD_SETTING = "SettingOverhead"
+-- The Cutscene place's cutscene, playing while this is true on the LocalPlayer: from the join until it is over
+-- (ReplicatedFirst.Cutscene, CutsceneClient). It makes our own character see-through and has actors of its
+-- own, but a tag would still hang over each real head in its shots: every tag is away till then
+local CUTSCENE_RUNNING = "CutsceneRunning"
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -44,15 +50,20 @@ function NametagController:onStart()
 	local own = nil -- our own character's tag
 	-- Every other player's tag there is now, kept until its character goes
 	local others = {}
-	-- Whether the tags show at all (OVERHEAD_SETTING)
-	local shown = LocalPlayer:GetAttribute(OVERHEAD_SETTING) ~= false
+	-- Whether the tags show at all (OVERHEAD_SETTING), and not while the cutscene plays (CUTSCENE_RUNNING)
+	local function showing(): boolean
+		return LocalPlayer:GetAttribute(OVERHEAD_SETTING) ~= false and LocalPlayer:GetAttribute(CUTSCENE_RUNNING) ~= true
+	end
+	local shown = showing()
 
-	LocalPlayer:GetAttributeChangedSignal(OVERHEAD_SETTING):Connect(function()
-		shown = LocalPlayer:GetAttribute(OVERHEAD_SETTING) ~= false
+	local function follow()
+		shown = showing()
 		for tag in others do
 			tag:setVisible(shown)
 		end
-	end)
+	end
+	LocalPlayer:GetAttributeChangedSignal(OVERHEAD_SETTING):Connect(follow)
+	LocalPlayer:GetAttributeChangedSignal(CUTSCENE_RUNNING):Connect(follow)
 
 	Observers.observeCharacter(function(player, character)
 		local head = character:WaitForChild("Head", PARTS_WAIT)

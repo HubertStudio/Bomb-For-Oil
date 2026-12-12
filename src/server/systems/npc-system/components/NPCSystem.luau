@@ -15,6 +15,7 @@ local Jecs = shared("Jecs")
 local EnemyCombatConfig = shared("EnemyCombatConfig")
 local Observers = shared("Observers")
 local npcCollision = shared("npcCollision")
+local worldClock = shared("worldClock")
 
 -- The debug profiler: each state's update is timed, under a name made once
 -- per state
@@ -164,6 +165,12 @@ function NPCSystem.new()
 	-- Spatial hash of NPC positions, rebuilt once per state-machine tick so
 	-- separation checks stay local instead of comparing every pair.
 	self._spatialGrid = {}
+
+	-- NPCs held where they stand (CreateNPC, customData.held) until let go
+	-- (ReleaseHeld): kept in Idle, and left out of every query, so nothing
+	-- shoots at them meanwhile. The cutscene's first zombies, out a few
+	-- seconds before it ends (NPCService:SpawnStart).
+	self._held = {}
 
 	-- Player characters, refreshed once per tick. Parallel arrays rather than a
 	-- list of tables, so a refresh allocates nothing.
@@ -512,7 +519,14 @@ function NPCSystem:CreateNPC(npcType: string, renderIndex: string, position: Vec
 	for name, stateClass in states do
 		newStates[name] = stateClass.new(context)
 	end
-	local initialState = stateModule.initialState
+	-- Idle is only the wait while the clients play the rise out of the ground.
+	-- One already out (the cutscene's start, standing) has none to wait for,
+	-- so it starts walking at once -- unless it is held (customData.held, out
+	-- before the cutscene ends): that one stands in Idle until let go
+	-- (ReleaseHeld), and no query finds it meanwhile.
+	local initialState = if npcData.standing and not npcData.held and newStates.Chase
+		then "Chase"
+		else stateModule.initialState
 	self._stateMachine[entity] = {
 		currentState = initialState,
 		states = newStates,
@@ -522,6 +536,9 @@ function NPCSystem:CreateNPC(npcType: string, renderIndex: string, position: Vec
 	}
 	self._entityByNetId[netId] = entity
 	self._netIdByEntity[entity] = netId
+	if npcData.held then
+		self._held[entity] = true
+	end
 
 	self:_QueueStateTransition(entity, initialState, {})
 	-- The fire rate rides along with the spawn: the client animates the attack
@@ -530,7 +547,29 @@ function NPCSystem:CreateNPC(npcType: string, renderIndex: string, position: Vec
 	-- Max health rides along too, so a client can draw this NPC's health bar
 	-- before the first hit tells it anything. And the facing it spawns with,
 	-- toward the oil tank (nil when the map has no tank).
-	self._networkSync:OnNPCSpawned(netId, npcType, renderIndex, position, npcData.fireRate, npcData.maxHealth, spawnYaw)
+	-- And how big to draw it (mini bosses and bosses: NPCService customData.scale).
+	-- And, for one already out of the ground (the cutscene's start), that it
+	-- is: no rise, no emerge
+	self._networkSync:OnNPCSpawned(
+		netId,
+		npcType,
+		renderIndex,
+		position,
+		npcData.fireRate,
+		npcData.maxHealth,
+		spawnYaw,
+		npcData.scale,
+		npcData.standing == true
+	)
+	-- And one already out (standing) is sent its state again, now that the
+	-- clients know of it. The first went out as the state was entered, above --
+	-- before the spawn, to clients with no such zombie yet, who drop it. One
+	-- that rises gets its Chase once it is out; one standing had nothing after
+	-- it to go by, and walked with its walk never started on the clients, arms
+	-- hanging.
+	if npcData.standing == true then
+		self._networkSync:OnStateChanged(netId, self._stateMachine[entity].currentState)
+	end
 	return netId
 end
 
@@ -546,6 +585,13 @@ function NPCSystem:DestroyNPC(netId: number)
 	-- the defence this one died at, and its first real focus would be swallowed
 	-- as a no-change.
 	self._focus[entity] = nil
+	self._held[entity] = nil
+	-- Nor a position still queued for it (_EnqueueReplicationUpdate): the
+	-- flush would find no entity there and warn for it -- once for every
+	-- zombie DestroyAll takes off together as the world is put back for the
+	-- tutorial (the user, 12-09: a hundred "[NetworkSync] Entity has no
+	-- replication data or netId" at the switch)
+	self._networkReplicationPacket[entity] = nil
 
 	-- Network cleanup
 	self._networkSync:OnNPCRemoved(netId)
@@ -631,8 +677,12 @@ function NPCSystem:QueryInRange(basePos: Vector3, range: number)
 	end
 
 	local mobs = {}
+	local held = self._held
 
 	for entityId: number, cframe: CFrame in self._world:query(self._components.Transform) do
+		if held[entityId] then
+			continue
+		end
 		if (cframe.Position - basePos).Magnitude <= range then
 			local netId = self._netIdByEntity[entityId]
 			if not netId then
@@ -663,8 +713,12 @@ function NPCSystem:QueryInRangeFlat(basePos: Vector3, range: number): { number }
 
 	local found = {}
 	local rangeSq = range * range
+	local held = self._held
 
 	for entityId: number, cframe: CFrame in self._world:query(self._components.Transform) do
+		if held[entityId] then
+			continue
+		end
 		local pos = cframe.Position
 		local dx = pos.X - basePos.X
 		local dz = pos.Z - basePos.Z
@@ -701,8 +755,12 @@ function NPCSystem:QueryNearestFlat(basePos: Vector3, range: number, inner: numb
 
 	local best, bestDistance = nil, range * range
 	local innerSq = if type(inner) == "number" and inner > 0 then inner * inner else 0
+	local held = self._held
 
 	for entityId: number, cframe: CFrame in self._world:query(self._components.Transform) do
+		if held[entityId] then
+			continue
+		end
 		local pos = cframe.Position
 		local dx = pos.X - basePos.X
 		local dz = pos.Z - basePos.Z
@@ -735,8 +793,12 @@ function NPCSystem:QueryInRangeDetailed(basePos: Vector3, range: number): { { id
 
 	local found = {}
 	local rangeSq = range * range
+	local held = self._held
 
 	for entityId: number, cframe: CFrame in self._world:query(self._components.Transform) do
+		if held[entityId] then
+			continue
+		end
 		local pos = cframe.Position
 		local dx = pos.X - basePos.X
 		local dz = pos.Z - basePos.Z
@@ -876,8 +938,44 @@ function NPCSystem:RequestStateChange(entity, newState, ...)
 	self:_QueueStateTransition(entity, newState, ...)
 end
 
+--[=[
+	Lets every held NPC go (CreateNPC, customData.held): each leaves Idle for
+	Chase at its next step, and the queries find it from then on.
+]=]
+function NPCSystem:ReleaseHeld()
+	for entity in self._held do
+		local machine = self._stateMachine[entity]
+		if machine then
+			machine.context.npcData.held = nil
+		end
+	end
+	table.clear(self._held)
+end
+
+--[=[
+	Every NPC taken off the field at once, with no death played and nothing
+	dropped: the cutscene's zombies, as the world is put back for the
+	tutorial under the black (NPCService:ResetForTutorial).
+]=]
+function NPCSystem:DestroyAll()
+	local ids = {}
+	for netId in self._entityByNetId do
+		table.insert(ids, netId)
+	end
+	for _, netId in ids do
+		self:DestroyNPC(netId)
+	end
+	table.clear(self._held)
+end
+
 function NPCSystem:_EnqueueReplicationUpdate(entity, position: Vector3)
 	if not entity or not position then
+		return
+	end
+	-- Nor for an NPC already taken off (DestroyNPC): the flush would find no
+	-- replication data for it and warn ("[NetworkSync] Entity has no
+	-- replication data or netId", live on the cutscene place, 12-09)
+	if not self._netIdByEntity[entity] then
 		return
 	end
 
@@ -1642,8 +1740,10 @@ function NPCSystem:Init()
 			end
 
 			-- Hand the states the whole accumulated time, so they cover the same
-			-- ground per second as before -- just in fewer, larger steps.
-			local step = math.min(self._stateAccumulator, MAX_STATE_STEP)
+			-- ground per second as before -- just in fewer, larger steps. Less of
+			-- it with the world in slow motion (worldClock): walking, swinging
+			-- and every timer of theirs slowed together, at the same ticks.
+			local step = math.min(self._stateAccumulator, MAX_STATE_STEP) * worldClock.scale()
 			self._stateAccumulator = 0
 			self:_BeginPass(step)
 		end

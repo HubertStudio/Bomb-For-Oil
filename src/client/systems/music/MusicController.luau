@@ -14,6 +14,12 @@
 	(SpawnIntroController): once the player is handed the game, AFTER_SPAWN
 	plays, and the mood's playlist fades in as it dies away.
 
+	In the Cutscene place the cutscene's night comes first (OnboardingPhase):
+	nothing till the cutscene is over -- everything is silent till then
+	(CutsceneController) -- then the night's playlist, with nothing played
+	ahead of it; all of it out again under the black as the cutscene gives
+	way to the tutorial, whose spawn intro plays as above.
+
 	The mood is read off what the server keeps on the workspace: DayNight, with
 	DayNightNext during the fade between the two, and BossAlive (NPCService).
 	During that fade the music already goes where the lighting is heading, so
@@ -33,6 +39,7 @@
 ]=]
 
 local ContentProvider = game:GetService("ContentProvider")
+local Players = game:GetService("Players")
 local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
 
@@ -41,6 +48,16 @@ local SoundCatalog = shared("SoundCatalog")
 local SoundController = shared("SoundController")
 local SpawnIntroController = shared("SpawnIntroController")
 local preloadAudio = shared("preloadAudio")
+local OnboardingPhase = shared("OnboardingPhase")
+
+local LocalPlayer = Players.LocalPlayer
+
+-- On the player: false once the cutscene is over (CutsceneController); and
+-- true while the screen is black for the switch to the tutorial
+-- (CutsceneService), which the music fades out under, over SWITCH_FADE
+local CUTSCENE_ATTRIBUTE = "CutsceneRunning"
+local SWITCH_ATTRIBUTE = "TutorialSwitch"
+local SWITCH_FADE = 0.6
 
 -- The catalog keys each mood plays: all their variants together are its
 -- playlist
@@ -416,6 +433,46 @@ function MusicController:_afterSpawn()
 	self:_refresh()
 end
 
+--[=[
+	The cutscene's night, before the spawn intro has played: the moods' music
+	from the moment the cutscene is over, and none of it from the switch to
+	the tutorial on -- the spawn intro's end starts it again (_afterSpawn).
+]=]
+function MusicController:_followCutscene()
+	task.spawn(function()
+		while LocalPlayer:GetAttribute(CUTSCENE_ATTRIBUTE) ~= false and OnboardingPhase.isCutscene() do
+			LocalPlayer:GetAttributeChangedSignal(CUTSCENE_ATTRIBUTE):Wait()
+		end
+		if OnboardingPhase.isCutscene() and not LocalPlayer:GetAttribute(SWITCH_ATTRIBUTE) then
+			self._started = true
+			self:_refresh()
+		end
+	end)
+
+	local handedOver = false
+	local function handOver()
+		if handedOver then
+			return
+		end
+		handedOver = true
+		self._started = false
+		self._mood = nil
+		self._generation += 1
+		self:_stop(SWITCH_FADE)
+		self:_setHorde(false, SWITCH_FADE)
+	end
+	LocalPlayer:GetAttributeChangedSignal(SWITCH_ATTRIBUTE):Connect(function()
+		if LocalPlayer:GetAttribute(SWITCH_ATTRIBUTE) then
+			handOver()
+		end
+	end)
+	OnboardingPhase.changed(function(phase)
+		if phase ~= OnboardingPhase.CUTSCENE then
+			handOver()
+		end
+	end)
+end
+
 -- The horde in with more than HORDE_MIN zombies left, out at that or fewer
 function MusicController:_refreshHorde()
 	local left = tonumber(workspace:GetAttribute("ZombiesLeft")) or 0
@@ -477,6 +534,9 @@ function MusicController:onStart()
 	SpawnIntroController:OnDone(function()
 		self:_afterSpawn()
 	end)
+	if OnboardingPhase.isCutscene() then
+		self:_followCutscene()
+	end
 
 	-- Waiting: a wave just wiped out -- the music out of the way of its jingle
 	workspace:GetAttributeChangedSignal("WaveState"):Connect(function()

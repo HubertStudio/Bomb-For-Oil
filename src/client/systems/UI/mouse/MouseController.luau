@@ -33,6 +33,10 @@ local MOUSE_SCREENS = {
 	"PassShop",
 	-- The settings, on only while they are up (SettingsController)
 	"GameSettings",
+	-- The gun's tiers over the hotbar, on only while open (GunTierPickerController)
+	"GunTierPicker",
+	-- The cutscene's, for its Skip button (CutsceneClient)
+	"CutsceneGui",
 }
 
 local UNLOCK_NAME = "MouseUnlock"

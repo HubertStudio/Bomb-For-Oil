@@ -15,8 +15,11 @@ local modelYawCorrection = shared("modelYawCorrection")
 local DrillConfig = shared("DrillConfig")
 local isTankFull = shared("isTankFull")
 local SoundController = shared("SoundController")
+-- The hammer swings on the world's clock: slowed in slow motion
+local worldClock = shared("worldClock")
 local PetrolController = shared("PetrolController")
 local PipeGulp = shared("PipeGulp")
+local propLift = shared("propLift")
 local ProductionInfoBoard = shared("ProductionInfoBoard")
 
 --[=[
@@ -219,8 +222,9 @@ end
 
 --[=[
 	Builds the drill on its marker if nothing is standing there and nothing is
-	already being built: building waits on the template, and a level-up
-	arriving meanwhile must not build a second one on top of it.
+	already being built: building waits on the marker and the template, and a
+	level arriving meanwhile must not build a second one on top of it. Built
+	again at once if the level has gone down by the time it stands (_rebuild).
 ]=]
 function Drill:_spawnOnce()
 	if self._model or self._spawning then
@@ -229,6 +233,10 @@ function Drill:_spawnOnce()
 	self._spawning = true
 	self:_spawnDrillModel()
 	self._spawning = false
+
+	if self._model and self._builtLevel ~= self._level then
+		self:_rebuild()
+	end
 end
 
 local DrillController = {
@@ -305,23 +313,30 @@ end
 function Drill:_spawnDrillModel(deferSwing: boolean?)
 	local marker = self._serverModel
 
-	local template = drillTemplate(self._level)
-
 	-- Right as the game starts, both sides can be there but not yet whole:
 	-- the marker's PrimaryPart and its Attachment still streaming in, and the
 	-- template found by WaitForChild before its own children have arrived.
 	-- Waited for, briefly, rather than placing the drill from half a model.
+	--
+	-- The template looked up again on every try, for the level as it is then:
+	-- the levels the Cutscene place's server buys as it starts
+	-- (CutsceneService:_maxOut) can arrive while this waits, and the drill
+	-- built is the last of them, not the one there was when it began.
+	local level, template
 	local deadline = os.clock() + ATTACHMENT_WAIT
-	while os.clock() < deadline do
+	while true do
+		level = self._level
+		template = drillTemplate(level)
 		local ready = marker.PrimaryPart
 			and marker.PrimaryPart:FindFirstChild("Attachment")
 			and template:FindFirstChild("Attachment", true)
-		if ready then
+		if ready or os.clock() >= deadline then
 			break
 		end
 		task.wait()
 	end
-	if not marker.Parent then
+	-- The marker gone, or another in its place, while that was waited on
+	if not marker.Parent or self._serverModel ~= marker then
 		return
 	end
 
@@ -355,7 +370,7 @@ function Drill:_spawnDrillModel(deferSwing: boolean?)
 	else
 		-- Says which side is missing, so the asset or the map can be fixed
 		warn(("DrillController: cannot place level %s drill -- %s"):format(
-			tostring(self._level),
+			tostring(level),
 			if not marker.PrimaryPart
 				then ("drill marker %s has no PrimaryPart (or it has not streamed in)"):format(marker:GetFullName())
 				elseif not targetAttachment
@@ -363,19 +378,24 @@ function Drill:_spawnDrillModel(deferSwing: boolean?)
 				else ("%s has no Attachment anywhere in it"):format(template:GetFullName())
 		))
 	end
+	-- Out of the Cutscene place's cutscene's way while it plays (propLift)
+	if propLift.offset ~= Vector3.zero then
+		newModel:PivotTo(newModel:GetPivot() + propLift.offset)
+	end
 	newModel.Parent = marker
 	self._model = newModel
+	self._builtLevel = level
 	-- Its ProductionInfo boards: what it pumps at its level -- the drill's own,
 	-- even on a model borrowed from a level below. Looked for on the whole
 	-- marker, as its upgrade board's parts are (ModelUpgradePanel): in the
 	-- level's model or on the marker itself.
-	if ProductionInfoBoard.drawOn(marker, productionAt(self._level)) == 0 and not warnedNoInfo[self._level] then
-		warnedNoInfo[self._level] = true
+	if ProductionInfoBoard.drawOn(marker, productionAt(level)) == 0 and not warnedNoInfo[level] then
+		warnedNoInfo[level] = true
 		warn(
 			("DrillController: no part named ProductionInfo in %s or on %s -- the level %s drill has no production board"):format(
 				template:GetFullName(),
 				marker:GetFullName(),
-				tostring(self._level)
+				tostring(level)
 			)
 		)
 	end
@@ -687,7 +707,7 @@ function Drill:_swingCiocan(model: Model)
 		-- A sine of the clock, so it runs from one end of the stroke to the other
 		-- and eases at both rather than snapping back at the ends
 		if working then
-			phase += dt * CIOCAN_SWING_SPEED * swingSpeedFor(tonumber(self._level) or 1)
+			phase += dt * worldClock.scale() * CIOCAN_SWING_SPEED * swingSpeedFor(tonumber(self._level) or 1)
 
 			-- A creak as it turns at either end (sin(phase) at +-1)
 			local stroke = math.floor(phase / math.pi + 0.5)
@@ -825,6 +845,61 @@ function Drill:IncreaseDrill()
 	end)
 end
 
+--[=[
+	The drill built again for the level it is at now, if the one standing is
+	another's: at once, the old one simply gone, with no level-up played -- a
+	level gone down, the Cutscene place's top drill put back for the tutorial
+	under the switch's black (PetrolService:ResetForTutorial). A build already
+	under way is left to it: it looks at the level again once it stands
+	(_spawnOnce).
+]=]
+function Drill:_rebuild()
+	if not self._serverModel or self._spawning then
+		return
+	end
+	if self._model and self._builtLevel == self._level then
+		return
+	end
+
+	if self._swing then
+		self._swing:Disconnect()
+		self._swing = nil
+	end
+	self:_stopGulp()
+	if self._model then
+		self._model:Destroy()
+		self._model = nil
+	end
+	self:_spawnOnce()
+end
+
+--[=[
+	Moved by `delta` where it stands: the Cutscene place's lift (propLift). Its
+	hammer's swing and the oil in its pipe started again from there, as both
+	pose from where the drill stood when they began. Only ever at rest: it
+	works only while a hose runs to a pocket, and none does while the
+	cutscene plays.
+]=]
+function Drill:_shift(delta: Vector3)
+	local model = self._model
+	if not (model and model.Parent) then
+		return
+	end
+	if self._swing then
+		self._swing:Disconnect()
+		self._swing = nil
+	end
+	self:_stopGulp()
+
+	model:PivotTo(model:GetPivot() + delta)
+	if self._restPivot then
+		self._restPivot += delta
+	end
+
+	self:_startGulp(model)
+	self:_swingCiocan(model)
+end
+
 function DrillController:onInit() end
 
 --[=[
@@ -881,6 +956,15 @@ function DrillController:onStart()
 	PetrolController.onTankBuilt:Connect(refitPipes)
 	MiningController.onHoseSetBuilt:Connect(refitPipes)
 
+	-- Up out of the Cutscene place's cutscene's way as it starts, back down
+	-- where it was built as it ends (propLift) -- with the tank and the hose
+	-- machine it runs between, so the pipe still meets both
+	propLift.changed:Connect(function(delta: Vector3)
+		for _, drill in self._drills do
+			drill:_shift(delta)
+		end
+	end)
+
 	-- The drill works while any hose runs to a pocket, and stands still
 	-- otherwise.
 	--
@@ -918,6 +1002,7 @@ function DrillController:onStart()
 				end
 				drill._serverModel = nil
 				drill._model = nil
+				drill._builtLevel = nil
 			end
 		end)
 	end
@@ -927,10 +1012,16 @@ function DrillController:onStart()
 		if not drill then
 			return
 		end
+		local down = level < drill._level
 		drill._level = level
 
-		-- An upgrade, swapping the model
-		drill:IncreaseDrill()
+		if down then
+			-- Put back down, under the switch's black: straight in (_rebuild)
+			drill:_rebuild()
+		else
+			-- An upgrade, swapping the model
+			drill:IncreaseDrill()
+		end
 	end)
 end
 

@@ -325,9 +325,9 @@ function AlertsController:_watchTrain()
 end
 
 --[=[
-	The Day/Night button -- who started the night, who called Day and who
-	took the call back -- and morning. The bones picked up over the night are
-	counted from its start, so morning can say what it brought.
+	START NIGHT -- who started the night, or that the day's clock ran out and
+	it came by itself -- SKIP WAVE, and morning. The bones picked up over the
+	night are counted from its start, so morning can say what it brought.
 ]=]
 function AlertsController:_watchDayNight()
 	local bonesAtNightfall = nil
@@ -336,10 +336,8 @@ function AlertsController:_watchDayNight()
 		local who = if userId == LocalPlayer.UserId then "You" else tostring(name)
 		if action == "Night" then
 			notifyAlert(("%s started the night! Zombies attack soon."):format(who), "UIAlert")
-		elseif action == "Day" then
-			notifyAlert(("%s asked for Day! It comes once the zombies are all dead."):format(who), "UIAlert")
-		elseif action == "Cancel" then
-			notifyAlert(("%s called off Day. The waves keep coming."):format(who), "UIAlert")
+		elseif action == "NightAuto" then
+			notifyAlert("Night has fallen! Zombies attack soon.", "UIAlert")
 		elseif action == "Skip" then
 			notifyAlert(("%s skipped ahead! The next wave joins this one."):format(who), "UIAlert")
 		end
@@ -380,9 +378,20 @@ function AlertsController:_watchWaves()
 		local nightStarts = lastState == nil
 		lastState = state
 
-		if state == "Spawning" then
+		if state == "Streaming" then
+			-- The cutscene's night: no waves, only the zombies coming, told
+			-- once, with the horn, as they start
+			if nightStarts then
+				notifyAlert("The zombies are coming!", NIGHT_SIREN, NIGHT_SIREN_VOLUME)
+			end
+		elseif state == "Spawning" then
 			local size = tonumber(workspace:GetAttribute("WaveSize")) or 0
 			local message = ("Wave %d is coming! %d zombies."):format(wave, size)
+			-- The night's last (NightLastWave: written before the wave): Day after it
+			local last = tonumber(workspace:GetAttribute("NightLastWave"))
+			if last and wave >= last then
+				message ..= " Last wave of the night!"
+			end
 			if nightStarts then
 				notifyAlert(message, NIGHT_SIREN, NIGHT_SIREN_VOLUME)
 			else

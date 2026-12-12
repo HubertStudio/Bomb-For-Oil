@@ -8,6 +8,10 @@ local Players = game:GetService("Players")
 
 local DamageHighlight = shared("DamageHighlight")
 local Electrocution = shared("Electrocution")
+-- A death plays out on the world's clock, slowed in slow motion: its fall, its
+-- fade and when the body goes. How often something far off is posed, and the
+-- hold for a blast heard late, keep real time.
+local worldClock = shared("worldClock")
 
 -- Death animation for an NPC model: it topples over and fades out, then the
 -- model is destroyed.
@@ -38,8 +42,8 @@ local Electrocution = shared("Electrocution")
 --
 -- One blown up ("Blasted") -- by a trap or a mortar shell (RecentBlasts) --
 -- is thrown high into the air away from the blast, higher and further the
--- closer it stood; one a tier V gun's bullet killed (RecentShots), the same
--- way along the bullet's path. It tumbles every which way, its limbs
+-- closer it stood; one a tier II+ gun's bullet killed (RecentShots), the same
+-- way along the bullet's path, higher each tier. It tumbles every which way, its limbs
 -- thrashing the whole way up and down. It comes down where its lowest point
 -- meets the ground, rolls on into it, bounces and skids, turning as it
 -- slides, and tips over flat like dead weight -- landing with a thud and
@@ -784,7 +788,8 @@ local falling = {}
 local limbConnection: RBXScriptConnection? = nil
 
 local function stepLimbs()
-	local now = os.clock()
+	local now = worldClock.now()
+	local real = os.clock()
 	local camera = workspace.CurrentCamera
 	local ownPos = if camera then camera.CFrame.Position else nil
 	-- A video showing zombies (viewCamera): each judged from the camera nearest it
@@ -821,11 +826,11 @@ local function stepLimbs()
 			if crowd > 1 then
 				interval = math.max(interval, 1 / 60) * crowd
 			end
-			if now - entry.posedAt < interval then
+			if real - entry.posedAt < interval then
 				continue
 			end
 		end
-		entry.posedAt = now
+		entry.posedAt = real
 
 		local t = now - entry.start
 
@@ -976,7 +981,7 @@ local function startLimbs(model: Model, limbs, tired: any?, knock: any?, shocked
 	end
 
 	falling[model] = {
-		start = os.clock(),
+		start = worldClock.now(),
 		posedAt = -math.huge,
 		root = model.PrimaryPart,
 		limbs = limbs,
@@ -1007,7 +1012,8 @@ local fading = {}
 local fadeConnection: RBXScriptConnection? = nil
 
 local function stepFades()
-	local now = os.clock()
+	local now = worldClock.now()
+	local real = os.clock()
 	local camera = workspace.CurrentCamera
 	local ownPos = if camera then camera.CFrame.Position else nil
 	-- A video showing zombies (viewCamera): each judged from the camera nearest it
@@ -1031,11 +1037,11 @@ local function stepFades()
 					break
 				end
 			end
-			if now - entry.posedAt < interval then
+			if real - entry.posedAt < interval then
 				continue
 			end
 		end
-		entry.posedAt = now
+		entry.posedAt = real
 
 		local from = entry.from
 		for i, part in entry.parts do
@@ -1075,7 +1081,7 @@ local function startFade(root: BasePart, parts: { BasePart }, delay: number, dur
 		root = root,
 		parts = parts,
 		from = from,
-		start = os.clock() + delay,
+		start = worldClock.now() + delay,
 		duration = duration,
 		posedAt = -math.huge,
 		always = always,
@@ -1204,7 +1210,7 @@ local function startDeath(model: Model)
 
 		startFade(root, parts, COLOSSUS_TOTAL - COLOSSUS_FADE_TIME, COLOSSUS_FADE_TIME)
 
-		task.delay(COLOSSUS_TOTAL, function()
+		worldClock.delay(COLOSSUS_TOTAL, function()
 			model:Destroy()
 		end)
 		return
@@ -1242,7 +1248,7 @@ local function startDeath(model: Model)
 
 		startFade(root, parts, TIRED_TOTAL - TIRED_FADE_TIME, TIRED_FADE_TIME)
 
-		task.delay(TIRED_TOTAL, function()
+		worldClock.delay(TIRED_TOTAL, function()
 			model:Destroy()
 		end)
 		return
@@ -1270,7 +1276,9 @@ local function startDeath(model: Model)
 		local spread = death.spread or BLAST_SPREAD
 		local away = CFrame.fromAxisAngle(Vector3.yAxis, random:NextNumber(-spread, spread))
 			:VectorToWorldSpace(death.away)
-		local height = (BLAST_HEIGHT_MIN + (BLAST_HEIGHT_MAX - BLAST_HEIGHT_MIN) * power) * vary()
+		-- A higher-tier gun's kill goes up `lift` times as high (RecentShots'
+		-- LAUNCH_BY_TIER); a blast's is 1
+		local height = (BLAST_HEIGHT_MIN + (BLAST_HEIGHT_MAX - BLAST_HEIGHT_MIN) * power) * vary() * (death.lift or 1)
 		local rise = math.sqrt(2 * BLAST_GRAVITY * height)
 		local throw = (BLAST_THROW_MIN + (BLAST_THROW_MAX - BLAST_THROW_MIN) * power) * vary()
 
@@ -1346,7 +1354,7 @@ local function startDeath(model: Model)
 		local total = flight + BLAST_TOPPLE_MAX + BLAST_STILL + BLAST_LIE_TIME + BLAST_FADE_TIME
 		startFade(root, parts, total - BLAST_FADE_TIME, BLAST_FADE_TIME)
 
-		task.delay(total, function()
+		worldClock.delay(total, function()
 			model:Destroy()
 		end)
 		return
@@ -1403,7 +1411,7 @@ local function startDeath(model: Model)
 
 		startFade(root, parts, SHOCKED_TOTAL - SHOCKED_FADE_TIME, SHOCKED_FADE_TIME)
 
-		task.delay(SHOCKED_TOTAL, function()
+		worldClock.delay(SHOCKED_TOTAL, function()
 			model:Destroy()
 		end)
 		return
@@ -1438,7 +1446,7 @@ local function startDeath(model: Model)
 
 		startFade(root, parts, KNOCK_TOTAL - KNOCK_FADE_TIME, KNOCK_FADE_TIME)
 
-		task.delay(KNOCK_TOTAL, function()
+		worldClock.delay(KNOCK_TOTAL, function()
 			model:Destroy()
 		end)
 		return
@@ -1456,16 +1464,17 @@ local function startDeath(model: Model)
 		* CFrame.Angles(FALL_ANGLE * tipDirection, 0, 0)
 	target = target - Vector3.new(0, SINK, 0)
 
+	-- At the world's speed as it starts, the length of a fall that much slower
 	TweenService:Create(
 		root,
-		TweenInfo.new(FALL_TIME, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+		TweenInfo.new(FALL_TIME / worldClock.scale(), Enum.EasingStyle.Quad, Enum.EasingDirection.In),
 		{ CFrame = target }
 	):Play()
 
 	-- Fade at the tail of the fall so the body is visibly on the ground first
 	startFade(root, parts, FALL_TIME - FADE_TIME, FADE_TIME)
 
-	task.delay(FALL_TIME, function()
+	worldClock.delay(FALL_TIME, function()
 		model:Destroy()
 	end)
 end
@@ -1516,8 +1525,9 @@ end
 -- will hit the ground -- or
 -- { style = "Shocked", forward = <flat facing>, shockFrom = <0..>, seed } for
 -- one electrocuted, or { style = "Blasted", away = <flat direction>, power =
--- <0..1>, spread = <radians>? } for one blown up -- `spread` how far off `away`
--- it may go either way, BLAST_SPREAD if not given. It may be changed until the
+-- <0..1>, spread = <radians>?, lift = <number>? } for one blown up -- `spread`
+-- how far off `away` it may go either way, BLAST_SPREAD if not given; `lift`
+-- times as high as a blast throws it, 1 if not given. It may be changed until the
 -- death starts, which marks it `started`.
 local function RenderDestroy(model: Model?, limbs: { any }?, death: { [string]: any }?)
 	if not model then
