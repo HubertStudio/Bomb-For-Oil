@@ -21,6 +21,10 @@
 	    from: number,          the level it is at
 	    to: number,            the level it goes to
 	    rows: { Row },
+	    boost: { id, level, userId }?
+	                           a defence's barracks boost in this round and
+	                           whose it is (barracksBoost), nil for none;
+	                           its DAMAGE and HEALTH rows have it in them
 	  }
 	  Row = {
 	    name: string,          "RANGE"
@@ -36,6 +40,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UiDraw = shared("UiDraw")
 local DrillConfig = shared("DrillConfig")
 local PipesConfig = shared("PipesConfig")
+local barracksBoost = shared("barracksBoost")
 
 -- The name over each panel
 local TITLES = {
@@ -284,8 +289,11 @@ end
 --[=[
 	A defence: Capacity[level] holds its stats. A turret's damage is per second
 	(it has a firerate: shots a second -- Turret), a trap's is the one blast.
+	`kind` is its id in BarracksBoostConfig ("Canon"): its damage and health
+	with the barracks boost the kind gets in this round, as one placed now
+	has them (barracksBoost; BarracksService).
 ]=]
-local function describeDefence(rows, config, from: number, to: number)
+local function describeDefence(rows, config, from: number, to: number, kind: string?)
 	local now = config.Capacity[from] or {}
 	local after = config.Capacity[to]
 	if not after then
@@ -296,18 +304,33 @@ local function describeDefence(rows, config, from: number, to: number)
 		return if type(value) == "number" and value > 0 then value else nil
 	end
 
-	rows:add("DAMAGE", positive(now.damage), positive(after.damage), if turret then perSecond else number)
+	local damageBy = if kind then barracksBoost.multiplier(kind, "damage") else 1
+	local healthBy = if kind then barracksBoost.multiplier(kind, "hitpoints") else 1
+	local function times(value: number?, by: number): number?
+		return if value then value * by else nil
+	end
+
+	rows:add(
+		"DAMAGE",
+		times(positive(now.damage), damageBy),
+		times(positive(after.damage), damageBy),
+		if turret then perSecond else number
+	)
 	rows:add("FIRE RATE", positive(now.firerate), positive(after.firerate), perSecond)
 	rows:add("BLAST", positive(now.blast), positive(after.blast), number)
 	rows:add(if turret then "RANGE" else "RADIUS", positive(now.radius), positive(after.radius), number)
-	rows:add("HEALTH", positive(now.hitpoints), positive(after.hitpoints), number)
+	rows:add("HEALTH", times(positive(now.hitpoints), healthBy), times(positive(after.hitpoints), healthBy), number)
 	-- What placing one costs goes up with the level: a cost, not a gain
 	rows:add("PLACE COST", now.price, after.price, money, "cost")
 end
 
 for name in UNLOCKED do
 	if name ~= "UpgradeGrindingMachine" then
-		DESCRIBE[name] = describeDefence
+		-- "UpgradeCanon": the Canon, its kind
+		local kind = string.match(name, "^Upgrade(.+)$")
+		DESCRIBE[name] = function(rows, config, from: number, to: number)
+			describeDefence(rows, config, from, to, kind)
+		end
 	end
 end
 
@@ -358,12 +381,21 @@ function upgradeBenefits.describe(name: string, config, level: number)
 		table.insert(rows.list, { name = "LEVEL", before = tostring(from), after = tostring(to), kind = "better" })
 	end
 
+	-- A defence boosted in this round: whose boost it is, for its card to
+	-- show (barracksBoost.strip)
+	local kind = if describe then string.match(name, "^Upgrade(.+)$") else nil
+	local boostLevel, boostBy = 0, nil
+	if kind then
+		boostLevel, boostBy = barracksBoost.of(kind)
+	end
+
 	return {
 		title = upgradeBenefits.title(name, config),
 		unlock = unlock,
 		from = from,
 		to = to,
 		rows = rows.list,
+		boost = if boostBy then { id = kind, level = boostLevel, userId = boostBy } else nil,
 	}
 end
 

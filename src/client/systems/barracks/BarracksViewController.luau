@@ -164,6 +164,45 @@ local REFUSALS = {
 	blocked = "It can't go there!",
 }
 
+--[=[
+	A request the server never answered, or turned away without a reason --
+	its own error, the network's timeout or its rate limit: said on screen,
+	not only written to the log, so the map never just looks dead (the user,
+	12-10, a phone video: a row let go on free cells, green, and nothing put
+	down and nothing said).
+]=]
+local FAILED = "Couldn't reach the server. Try again!"
+-- How long the map waits on one answer before it lets go of it and takes
+-- input again: past the network's own timeout (10 s)
+local BUSY_LIMIT = 12
+-- A row whose request failed is asked for once more, this long after: a rate
+-- limit or a lost answer is gone by then, and the server refuses the cells a
+-- first one did fill, so nothing goes down twice
+local RETRY_AFTER = 0.5
+
+-- The map waiting on an answer or not, its card told -- the flag set first,
+-- and the card's redraw never able to leave it set with nothing sent
+local function setBusy(view, on: boolean)
+	view.busy = on
+	view.busyAt = if on then os.clock() else nil
+	local ok, err = pcall(view.screen.busy, view.screen, on)
+	if not ok then
+		warn("[Barracks] the card's busy look failed:", err)
+	end
+end
+
+-- Whether the map is waiting on an answer. One gone unanswered past
+-- BUSY_LIMIT is let go of, so placing never stays dead till the map is shut.
+local function waiting(view): boolean
+	if view.busy and view.busyAt and os.clock() - view.busyAt > BUSY_LIMIT then
+		warn("[Barracks] an answer never came: the map takes input again")
+		view.moving = nil
+		view.upgrading = nil
+		setBusy(view, false)
+	end
+	return view.busy == true
+end
+
 local BarracksViewController = {
 	_view = nil,
 	_closing = false,
@@ -475,7 +514,7 @@ end
 ]=]
 function BarracksViewController:_beginDrag(part: BasePart, point: Vector2)
 	local view = self._view
-	if not view or not view.placer or view.busy or view.mode or not part.Parent or not draggable(part) then
+	if not view or not view.placer or waiting(view) or view.mode or not part.Parent or not draggable(part) then
 		return
 	end
 	if not view.placer:move(part) then
@@ -588,7 +627,7 @@ function BarracksViewController:_drop(point: Vector2?)
 		return
 	end
 	local action = view.placer:release(point)
-	if action and action.kind == "move" and not view.busy then
+	if action and action.kind == "move" and not waiting(view) then
 		-- Held where it was let go, till the server answers (_moveTo)
 		drag.dropped = true
 		self:_moveTo(action)
@@ -652,7 +691,12 @@ function BarracksViewController:_act(action)
 		notifyError(if action.why == "money" then REFUSALS.money else REFUSALS.blocked)
 		return
 	end
-	if view.busy then
+	if waiting(view) then
+		-- Let go while the last one is still being asked about: asked for next,
+		-- once that is answered, rather than dropped without a word
+		if action.kind == "place" then
+			view.queued = action
+		end
 		return
 	end
 	if action.kind == "place" then
@@ -660,28 +704,54 @@ function BarracksViewController:_act(action)
 	end
 end
 
-function BarracksViewController:_placeRow(action)
+function BarracksViewController:_placeRow(action, retried: boolean?)
 	local view = self._view
-	view.busy = true
-	view.screen:busy(true)
+	setBusy(view, true)
+	-- The answer in: the map takes input again, if it is still up
+	local function settle(): boolean
+		if self._view ~= view then
+			return false
+		end
+		setBusy(view, false)
+		return true
+	end
+	-- What was let go while this was being asked about, asked for now
+	local function nextQueued()
+		local queued = view.queued
+		view.queued = nil
+		if queued and self._view == view and not waiting(view) then
+			self:_placeRow(queued)
+		end
+	end
 	placeFromMap
 		:Request(action.key, view.surface, action.cells, action.turns, action.size)
 		:andThen(function(placed, why)
-			if self._view ~= view then
+			if not settle() then
 				return
 			end
-			view.busy = false
-			view.screen:busy(false)
 			if type(placed) ~= "number" or placed < 1 then
 				notifyError(REFUSALS[why] or "Couldn't place it right now!")
 			end
+			nextQueued()
 		end)
 		:catch(function(err)
-			if self._view == view then
-				view.busy = false
-				view.screen:busy(false)
-			end
 			warn("[Barracks] place request failed:", err)
+			if not settle() then
+				return
+			end
+			-- Asked for once more a moment on, unseen; failing again, said
+			if not retried then
+				setBusy(view, true)
+				task.delay(RETRY_AFTER, function()
+					if self._view == view then
+						setBusy(view, false)
+						self:_placeRow(action, true)
+					end
+				end)
+				return
+			end
+			notifyError(FAILED)
+			nextQueued()
 		end)
 end
 
@@ -695,7 +765,7 @@ function BarracksViewController:_moveTo(action)
 	local wasPicked = view.picked == part
 	view.busy = true
 	view.moving = part
-	view.screen:busy(true)
+	setBusy(view, true)
 	movePlacedDefence
 		:Request(part, view.surface, action.cellX, action.cellZ, action.turns)
 		:andThen(function(newPart, why)
@@ -704,7 +774,7 @@ function BarracksViewController:_moveTo(action)
 			end
 			view.busy = false
 			view.moving = nil
-			view.screen:busy(false)
+			setBusy(view, false)
 			self:_endDrag()
 			if typeof(newPart) == "Instance" and newPart:IsA("BasePart") then
 				-- The card follows it, if it was up
@@ -722,10 +792,11 @@ function BarracksViewController:_moveTo(action)
 			if self._view == view then
 				view.busy = false
 				view.moving = nil
-				view.screen:busy(false)
+				setBusy(view, false)
 				self:_endDrag()
 			end
 			warn("[Barracks] move request failed:", err)
+			notifyError(FAILED)
 		end)
 end
 
@@ -733,7 +804,7 @@ end
 
 function BarracksViewController:_upgrade(part: BasePart, info)
 	local view = self._view
-	if not view or view.busy or view.mode or not part or not part.Parent then
+	if not view or waiting(view) or view.mode or not part or not part.Parent then
 		return
 	end
 	-- The model of the level it goes to, measured here as placing one
@@ -743,7 +814,7 @@ function BarracksViewController:_upgrade(part: BasePart, info)
 
 	view.busy = true
 	view.upgrading = part
-	view.screen:busy(true)
+	setBusy(view, true)
 	upgradePlacedDefence
 		:Request(part, size)
 		:andThen(function(newPart, why)
@@ -752,7 +823,7 @@ function BarracksViewController:_upgrade(part: BasePart, info)
 			end
 			view.busy = false
 			view.upgrading = nil
-			view.screen:busy(false)
+			setBusy(view, false)
 			if typeof(newPart) == "Instance" and newPart:IsA("BasePart") then
 				SoundController:Play(UPGRADE_SOUND)
 				self:_pick(newPart)
@@ -768,9 +839,10 @@ function BarracksViewController:_upgrade(part: BasePart, info)
 			if self._view == view then
 				view.busy = false
 				view.upgrading = nil
-				view.screen:busy(false)
+				setBusy(view, false)
 			end
 			warn("[Barracks] upgrade request failed:", err)
+			notifyError(FAILED)
 		end)
 end
 
@@ -931,7 +1003,7 @@ function BarracksViewController:_touchBegan(view, input: InputObject)
 		if part then
 			self:_stopMode()
 			self:_pick(part)
-			if not view.busy then
+			if not waiting(view) then
 				view.press = { part = part, at = point }
 			end
 			view.touch = { input = input, phase = "defence" }
@@ -1115,7 +1187,7 @@ end
 function BarracksViewController:_holdToMove(view, touch)
 	local part = touch.defence
 	touch.phase = "spent"
-	if not part.Parent or view.busy or view.drag then
+	if not part.Parent or waiting(view) or view.drag then
 		return
 	end
 	local key = view.kindCard
@@ -1212,19 +1284,19 @@ end
 
 function BarracksViewController:_remove(part: BasePart, _info)
 	local view = self._view
-	if not view or view.busy or view.mode or not part or not part.Parent then
+	if not view or waiting(view) or view.mode or not part or not part.Parent then
 		return
 	end
 	-- Burst apart on this screen as it goes, heard as this player's sale
 	PlacedDefenceController:MarkSold(part)
 	view.busy = true
-	view.screen:busy(true)
+	setBusy(view, true)
 	removePlacedDefence
 		:Request(part)
 		:andThen(function(ok, why)
 			if self._view == view then
 				view.busy = false
-				view.screen:busy(false)
+				setBusy(view, false)
 			end
 			if ok ~= true then
 				PlacedDefenceController:MarkSold(part, false)
@@ -1235,9 +1307,10 @@ function BarracksViewController:_remove(part: BasePart, _info)
 			PlacedDefenceController:MarkSold(part, false)
 			if self._view == view then
 				view.busy = false
-				view.screen:busy(false)
+				setBusy(view, false)
 			end
 			warn("[Barracks] remove request failed:", err)
+			notifyError(FAILED)
 		end)
 end
 
@@ -1467,7 +1540,7 @@ function BarracksViewController:_listen(view)
 		end
 		self:_stopMode()
 		self:_pick(part)
-		if not view.busy then
+		if not waiting(view) then
 			view.press = { part = part, at = point }
 		end
 	end)

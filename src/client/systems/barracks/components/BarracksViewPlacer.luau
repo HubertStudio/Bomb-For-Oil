@@ -380,14 +380,39 @@ function BarracksViewPlacer:_surfaceHit(point: Vector2): Vector3?
 	return ray.Origin + ray.Direction * along
 end
 
--- The low-corner cell under a point on the screen, nil off the surface's plane
+--[=[
+	The low-corner cell under a point on the screen, nil off the surface's plane.
+
+	Over the board -- its cells, or the rim round them -- the footprint is kept
+	on it, against the nearest edge. Centred under the pointer, a defence wider
+	than a cell hung off the board over the outer half of an edge cell, and
+	there no ghost showed and a click did nothing (the user, 12-08: clicking to
+	place "not working anymore ... i had no ghost model").
+]=]
 function BarracksViewPlacer:_cellAt(point: Vector2): (number?, number?)
 	local hit = self:_surfaceHit(point)
 	if not hit then
 		return nil, nil
 	end
 	local footX, footZ = self:_foot()
-	return PlacementGrid.toCell(self._surfaceCFrame, self._surfaceSize, hit, footX, footZ)
+	local cellX, cellZ = PlacementGrid.toCell(self._surfaceCFrame, self._surfaceSize, hit, footX, footZ)
+	if self:_overBoard(hit) then
+		local countX, countZ = PlacementGrid.getBounds(self._surfaceSize)
+		cellX = math.clamp(cellX, 0, math.max(countX - footX, 0))
+		cellZ = math.clamp(cellZ, 0, math.max(countZ - footZ, 0))
+	end
+	return cellX, cellZ
+end
+
+-- Whether a point on the surface's plane is over the board: its cells, or the
+-- rim round them (GRID_RIM)
+function BarracksViewPlacer:_overBoard(hit: Vector3): boolean
+	local relative = self._surfaceCFrame:PointToObjectSpace(hit)
+	local countX, countZ, originX, originZ = PlacementGrid.getBounds(self._surfaceSize)
+	return relative.X >= originX - GRID_RIM
+		and relative.X <= originX + countX * CELL + GRID_RIM
+		and relative.Z >= originZ - GRID_RIM
+		and relative.Z <= originZ + countZ * CELL + GRID_RIM
 end
 
 --[=[
@@ -400,12 +425,7 @@ function BarracksViewPlacer:onGrid(screenPoint: Vector2?): boolean
 	if not hit then
 		return false
 	end
-	local relative = self._surfaceCFrame:PointToObjectSpace(hit)
-	local countX, countZ, originX, originZ = PlacementGrid.getBounds(self._surfaceSize)
-	return relative.X >= originX - GRID_RIM
-		and relative.X <= originX + countX * CELL + GRID_RIM
-		and relative.Z >= originZ - GRID_RIM
-		and relative.Z <= originZ + countZ * CELL + GRID_RIM
+	return self:_overBoard(hit)
 end
 
 -- Every cell booked by a placed defence -- but the one being moved -- from

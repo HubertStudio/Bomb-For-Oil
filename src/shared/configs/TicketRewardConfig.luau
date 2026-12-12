@@ -23,8 +23,11 @@
 	  four     57  111  205  304  404  592  718  815
 ]=]
 
+-- (12-06, the user: "increase the max tickets that you can get per gameplay
+-- session ... make it 3K"). The table above was worked out under the old
+-- 1000 cap; the curve itself is unchanged.
 return {
-	Cap = 1000,
+	Cap = 3000,
 	KillsWeight = 125,
 	KillsScale = 150,
 	WaveWeight = 205,

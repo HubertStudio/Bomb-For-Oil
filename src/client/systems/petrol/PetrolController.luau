@@ -774,6 +774,20 @@ end
 	whose reply went missing left the tank shut for good.
 ]=]
 function PetrolController:_refreshFill()
+	-- DROP BARREL as the server's Barrel says too: shown whenever a barrel is
+	-- in hand, however it got there. A fill whose reply came too late on a
+	-- laggy server left the barrel in hand with no DROP -- and a phone has no
+	-- X key -- so the tank stayed shut (the user, 12-11: "suddenly i couldnt
+	-- fill the barrels anymore (i was on mobile) ... This should never happen
+	-- again!")
+	local drop = self._barrelDrop
+	if drop then
+		local carrying = LocalPlayer:GetAttribute("Barrel") == true
+		if drop.Button.Visible ~= carrying then
+			drop.setVisible(carrying)
+		end
+	end
+
 	local prompt = self._petrolPrompt
 	if not prompt then
 		return
@@ -782,6 +796,42 @@ function PetrolController:_refreshFill()
 		and not self._broken
 		and LocalPlayer:GetAttribute("Barrel") ~= true
 		and not LocalPlayer:GetAttribute("BarrelFilling")
+end
+
+--[=[
+	The tank's fill kept able to come back, whatever went missing on the way
+	(the user, 12-11, on a laggy server: "suddenly i couldnt fill the barrels
+	anymore ... This should never happen again!"). Every FILL_WATCH seconds:
+
+	- the Fill Barrel prompt made again if it is gone from the tank's marker
+	  (the marker streamed out and back, its set-up cut short);
+	- a fill asked for and never answered given up on, FILL_GIVE_UP past the
+	  fill's own length;
+	- the prompt, and DROP BARREL, put as the server's attributes say
+	  (_refreshFill), over anything set straight on them.
+]=]
+local FILL_WATCH = 1
+local FILL_GIVE_UP = 20
+
+function PetrolController:_watchFill()
+	if self._fillAsked then
+		local fillTime = LocalPlayer:GetAttribute("BarrelReload")
+		local longest = (if type(fillTime) == "number" then fillTime else 10) + FILL_GIVE_UP
+		if os.clock() - (self._fillAskedAt or 0) > longest then
+			self._fillAsked = false
+			Meteor:Fire("BarrelFillEnded")
+		end
+	end
+
+	local marker = self._serverModel
+	if marker and marker.Parent and marker.PrimaryPart then
+		local prompt = self._petrolPrompt
+		if not (prompt and prompt.Parent and prompt:IsDescendantOf(marker)) then
+			self:_makePrompt()
+		end
+	end
+
+	self:_refreshFill()
 end
 
 -- The tank faces the other way on its marker (the user, 11-27: "place the
@@ -1050,16 +1100,68 @@ function PetrolController:onStart()
 		-- The tank stood on it, as every level's is (_spawnTankModel) -- unless
 		-- it is down already (joined into a lost run: TankFallController), when
 		-- none stands until it is rebuilt (RestoreTank)
+		-- The prompt first: a tank model that fails to stand must never take
+		-- the fill with it
+		self:_makePrompt()
 		if not self._broken then
 			self:_spawnTankModel()
 		end
 
-		self._petrolPrompt = Instance.new("ProximityPrompt", self._serverModel.PrimaryPart)
+		return function()
+			self._petrol = nil
+			if self._trove then
+				self._trove:Destroy()
+			end
+		end
+	end)
+
+	-- The fill kept able to come back (_watchFill)
+	task.spawn(function()
+		while true do
+			task.wait(FILL_WATCH)
+			local ok, err = pcall(self._watchFill, self)
+			if not ok then
+				warn("PetrolController: the fill watch failed:", err)
+			end
+		end
+	end)
+
+	increaseTankStorage:On(function(level)
+		self._level = level
+		self:IncreaseStorage()
+	end)
+end
+
+--[=[
+	The tank's Fill Barrel prompt, on its marker: made as the marker comes in,
+	and again whenever it has gone from it (_watchFill). One at a time.
+]=]
+function PetrolController:_makePrompt()
+	local marker = self._serverModel
+	local holder = marker and marker.PrimaryPart
+	if not holder then
+		return
+	end
+	local old = self._petrolPrompt
+	if old and old.Parent then
+		old:Destroy()
+	end
+	do
+		self._petrolPrompt = Instance.new("ProximityPrompt", holder)
 		self._petrolPrompt.MaxActivationDistance = shared("PromptConfig").MaxDistance
 		self._petrolPrompt.RequiresLineOfSight = false
 		self._petrolPrompt.ActionText = "Fill Barrel"
 		-- Looked at and away from with a whoosh (PromptHighlightController)
 		self._petrolPrompt:SetAttribute("ProximitySounds", true)
+		-- Pressed by the click itself, no hold (PromptHighlightController's
+		-- PressOnClick; the user, 12-07: "for fill barrel and sell oil
+		-- actions remove the 0.7s wait time")
+		self._petrolPrompt:SetAttribute("PressOnClick", true)
+		-- And by one with the bomb in hand, as a petrol pocket is
+		-- (PromptHighlightController's BombTap; the user, 12-10: "having the
+		-- bomb equiped on your hand should also be 1 tap to interact with the
+		-- petrol tank")
+		self._petrolPrompt:SetAttribute("BombTap", true)
 		PromptSetup.apply(self._petrolPrompt)
 		-- A new tank's prompt starts as the attributes say, barrel in hand or not
 		self:_refreshFill()
@@ -1083,6 +1185,7 @@ function PetrolController:onStart()
 			end
 
 			self._fillAsked = true
+			self._fillAskedAt = os.clock()
 			self._petrolPrompt.Enabled = false
 
 			-- The server holds the player still and answers only when the fill
@@ -1148,23 +1251,17 @@ function PetrolController:onStart()
 					if settled then
 						return
 					end
+					-- Timed out with the server still filling (a laggy server):
+					-- the fill's end settles it, barrel and all, rather than a
+					-- "can't fill" now and the barrel turning up with no DROP
+					if LocalPlayer:GetAttribute("BarrelFilling") then
+						return
+					end
 					warn("Request failed:", err)
 					settle()
 				end)
 		end)
-
-		return function()
-			self._petrol = nil
-			if self._trove then
-				self._trove:Destroy()
-			end
-		end
-	end)
-
-	increaseTankStorage:On(function(level)
-		self._level = level
-		self:IncreaseStorage()
-	end)
+	end
 end
 
 return PetrolController

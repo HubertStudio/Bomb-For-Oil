@@ -21,8 +21,52 @@
 ]=]
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Constants = shared("Constants")
+
+--[=[
+	The character's gun animations (third person only -- the view model's in
+	first person are its own: ViewModelController), from
+	ReplicatedStorage.Assets.Anims rather than each gun's own folder (the user,
+	12-11): the pistol's for tier 1 and 2 guns and the Tesla gun, the rifle's
+	for tiers 3, 4 and 5. A gun is told by its name: G<n>T<tier>, or TeslaGun.
+	A gun named otherwise, or an animation missing from Anims, plays its own
+	folder's as before.
+]=]
+local PISTOL = { Idle = "PistolHold", Shoot = "PistolShoot", Reload = "PistolReload" }
+local RIFLE = { Idle = "RifleIdle", Shoot = "RifleFire", Reload = "RifleReload" }
+
+-- Which set a gun plays, by its name; nil for its own folder's
+local function animationSet(blaster: Tool)
+	if blaster.Name == "TeslaGun" then
+		return PISTOL
+	end
+	local tier = tonumber(string.match(blaster.Name, "^G%d+T(%d+)$"))
+	if tier == nil then
+		return nil
+	end
+	return if tier <= 2 then PISTOL else RIFLE
+end
+
+-- The Animation `name` (Idle, Shoot, Reload) of `blaster` plays on the character
+local function animationFor(blaster: Tool, name: string): Animation?
+	local set = animationSet(blaster)
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local anims = assets and assets:FindFirstChild("Anims")
+	local shared_ = set and anims and anims:FindFirstChild(set[name])
+	if shared_ and shared_:IsA("Animation") then
+		return shared_
+	end
+	local folder = blaster:FindFirstChild("Animations")
+	local own = folder and folder:FindFirstChild(name)
+	return if own and own:IsA("Animation") then own else nil
+end
+
+-- The shot and the reload over the hold, whatever priority they were published
+-- with (all of Anims' are Action): at one priority, the shot -- played at its
+-- kick's weight -- only blended into the hold
+local OVER_HOLD = { Shoot = Enum.AnimationPriority.Action2, Reload = Enum.AnimationPriority.Action2 }
 
 -- The animations a gun plays on the character, by their names in its
 -- Animations folder
@@ -93,17 +137,16 @@ function CharacterAnimationController:loadAnimations()
 	end
 	self:unloadAnimations()
 
-	local folder = self.blaster:FindFirstChild("Animations")
-	if not folder then
-		return
-	end
 	for _, name in PLAYED do
-		local animation = folder:FindFirstChild(name)
-		if animation and animation:IsA("Animation") then
+		local animation = animationFor(self.blaster, name)
+		if animation then
 			local track = animator:LoadAnimation(animation)
 			-- Played once a time, whatever Looping it was published with
 			if Constants.ONE_SHOT_ANIMATIONS[name] then
 				track.Looped = false
+			end
+			if OVER_HOLD[name] then
+				track.Priority = OVER_HOLD[name]
 			end
 			self.animationTracks[name] = track
 		end

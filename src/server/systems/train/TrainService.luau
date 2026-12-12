@@ -193,6 +193,16 @@ function TrainService:StartTrains()
 			self._running = false
 			return
 		end
+		-- The train itself: the model tagged Train, found in onStart. With none
+		-- in the workspace, _runOneTrain failed on it ("attempt to index nil
+		-- with 'PivotTo'", reported 12-06) and left _running set, so no later
+		-- day could bring a train either. Now said plainly, and the next day
+		-- looks again.
+		if not (self._template and self._template.Parent) then
+			warn("TrainService: no model tagged Train in the workspace, so the train cannot run")
+			self._running = false
+			return
+		end
 		repeat
 			self._again = false
 			self._leave = false

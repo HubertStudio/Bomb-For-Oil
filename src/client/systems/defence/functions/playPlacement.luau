@@ -61,10 +61,21 @@ local SHAKE_TIME = 0.25
 	rather than a beat after: playing a sound takes a moment to come out of
 	them. Heard by the player who placed it, as the lobby's only ever plays for
 	one's own. In the World group, so the SFX volume reaches it.
+
+	One at a time (LAND_SOUND_GAP): a row put down from the barracks map lands
+	all together, and a bang for every one of them at once was a din (the
+	user, 12-08: "not allow the usage of multiple sound simultaneously while
+	placing defences in the Barracks 2d grid UI ... all the sounds play at
+	once almost"). A landing while the last bang still rings out lands
+	without one of its own.
 ]=]
 local LAND_SOUND = "rbxassetid://133478608941563"
 local LAND_VOLUME = 0.33
 local SOUND_LEAD = 0.06
+-- The bang's own length, in seconds: no other starts until it has rung out
+local LAND_SOUND_GAP = 0.57
+-- When the last bang started (os.clock)
+local landSoundAt = -math.huge
 
 local landSound = Instance.new("Sound")
 landSound.Name = "PlacementLand"
@@ -76,6 +87,11 @@ task.spawn(function()
 end)
 
 local function playLandSound()
+	local now = os.clock()
+	if now - landSoundAt < LAND_SOUND_GAP then
+		return
+	end
+	landSoundAt = now
 	if not landSound.SoundGroup then
 		landSound.SoundGroup = shared("SoundController"):GetGroup("World")
 	end

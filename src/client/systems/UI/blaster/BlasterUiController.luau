@@ -25,6 +25,7 @@ local Players = game:GetService("Players")
 
 local BlasterController = shared("BlasterController")
 local TeslaGunController = shared("TeslaGunController")
+local ThirdPersonAimController = shared("ThirdPersonAimController")
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -71,19 +72,34 @@ local function drawOut(controller)
 	end
 end
 
+-- Every gun out of the hands put away before any in them is drawn: a gun put
+-- away after the next was drawn took the new one's aim with it (the user,
+-- 12-07; BlasterController.draw) -- the blasters' list comes first, so the
+-- Tesla gun was put away only after the blaster it was swapped for was drawn
 function BlasterUiController:_check()
+	local toDraw = {}
 	for _, list in { BlasterController.all(), TeslaGunController.all() } do
 		for _, controller in list do
 			if not held(controller) then
 				putAway(controller)
 			elseif not controller.equipped then
-				drawOut(controller)
+				table.insert(toDraw, controller)
 			end
 		end
+	end
+	for _, controller in toDraw do
+		drawOut(controller)
 	end
 end
 
 function BlasterUiController:onStart()
+	-- The gun camera's over-the-shoulder step kept from here, a script that
+	-- stays: bound from a gun's own, it went with that gun when it was
+	-- destroyed (a new tier, the next gun unlocked), and no gun after it went
+	-- over the shoulder -- the reticle on the head (the user, 12-10, from the
+	-- Cutscene place's fix; ThirdPersonAimController)
+	ThirdPersonAimController.start()
+
 	local function watch(character: Model)
 		character.ChildRemoved:Connect(function(child)
 			if child:IsA("Tool") then

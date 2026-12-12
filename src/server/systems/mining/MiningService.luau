@@ -94,6 +94,22 @@ local POCKET_WALL_MARGIN = 2
 -- 7 gives ~2 hours to pump the whole mine dry in pure tycoon play, with the
 -- oil upgrades done at ~90 min (balance/tycoon_sim.py)
 local POCKET_VOLUME_MULTIPLIER = 7
+
+-- Starter pockets (Axel, 12-06): the first minute of mining must find oil fast,
+-- so every run puts 3 to 5 shallow top-layer pockets just inside the mine
+-- entrance (the ramp on the pit's +X edge, at Z 74) before the rest are
+-- scattered. A few throws from the edge of the ramp should hit the first one.
+-- They count toward the top layer's pocket total, so the mine holds no more oil.
+local STARTER_POCKETS = { 3, 5 }
+-- Where they go: how far in from the entrance edge (X), how far either side of
+-- the entrance (Z), and how far below the top of the mine, in studs
+local STARTER_ENTRANCE_Z = 74
+local STARTER_IN = { 8, 32 }
+local STARTER_SIDE = 18
+local STARTER_DEPTH = { 2, 7 }
+-- Tries per pocket when one lands on another (SpawnPocket refuses overlaps)
+local STARTER_TRIES = 20
+
 local RNG = Random.new()
 local POWER = 6
 
@@ -220,6 +236,35 @@ function MiningService:_collapseCheck()
 	end
 end
 
+--[=[
+	The starter pockets: STARTER_POCKETS of the top layer's size, shallow, just
+	inside the mine entrance. Placed before any other pocket so none of them is
+	refused for overlapping a random one. How many went in.
+]=]
+function MiningService:_placeStarterPockets(bound): number
+	local sizeRange = bound.spawnChances.Size
+	local edgeX = PIT_MAX.X + PIT_LENGTH / 2
+	local wanted = RNG:NextInteger(STARTER_POCKETS[1], STARTER_POCKETS[2])
+	local placed = 0
+
+	for _ = 1, wanted do
+		for _ = 1, STARTER_TRIES do
+			local size = RNG:NextNumber(sizeRange.Min, sizeRange.Max)
+			local radius = size / 2
+			local x = edgeX - POCKET_WALL_MARGIN - radius - RNG:NextNumber(STARTER_IN[1], STARTER_IN[2])
+			local z = STARTER_ENTRANCE_Z + RNG:NextNumber(-STARTER_SIDE, STARTER_SIDE)
+			-- Its top kept under the surface, so it is found by digging, not seen
+			local y = bound.yTop - radius - RNG:NextNumber(STARTER_DEPTH[1], STARTER_DEPTH[2])
+			local volume = math.floor(size ^ 2 * 5 * POCKET_VOLUME_MULTIPLIER)
+			if self:_createPetrol(Vector3.new(x, y, z), size, volume) then
+				placed += 1
+				break
+			end
+		end
+	end
+	return placed
+end
+
 function MiningService:generatePockets()
 	local bounds = self._layerBounds
 	if not bounds or #bounds == 0 then
@@ -232,12 +277,24 @@ function MiningService:generatePockets()
 	-- pocket rolled beyond +/-125 on X was generated outside the mine entirely.
 	local halfX, halfZ = PIT_LENGTH / 2, PIT_WIDTH / 2
 
+	-- The top layer is the one with the highest top
+	local top = bounds[1]
+	for _, bound in bounds do
+		if bound.yTop > top.yTop then
+			top = bound
+		end
+	end
+	local starters = self:_placeStarterPockets(top)
+
 	for _, bound in bounds do
 		local chances = bound.spawnChances
 		local pocketRange = chances.NumberOfPockets
 		local sizeRange = chances.Size
 
 		local count = math.floor(RNG:NextNumber(pocketRange.Min, pocketRange.Max))
+		if bound == top then
+			count -= starters
+		end
 		for _ = 1, count do
 			local size = RNG:NextNumber(sizeRange.Min, sizeRange.Max)
 

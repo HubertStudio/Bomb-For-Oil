@@ -530,7 +530,8 @@ function NPCSystem:CreateNPC(npcType: string, renderIndex: string, position: Vec
 	-- Max health rides along too, so a client can draw this NPC's health bar
 	-- before the first hit tells it anything. And the facing it spawns with,
 	-- toward the oil tank (nil when the map has no tank).
-	self._networkSync:OnNPCSpawned(netId, npcType, renderIndex, position, npcData.fireRate, npcData.maxHealth, spawnYaw)
+	-- And how big to draw it (mini bosses and bosses: NPCService customData.scale).
+	self._networkSync:OnNPCSpawned(netId, npcType, renderIndex, position, npcData.fireRate, npcData.maxHealth, spawnYaw, npcData.scale)
 	return netId
 end
 

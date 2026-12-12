@@ -150,9 +150,13 @@ function TouchInputController:setAimCallback(callback: () -> ())
 	self.aimCallback = callback
 end
 
--- The aim button lit while the gun is aimed, dark while it is not
+-- The aim button lit while the gun is aimed, dark while it is not -- looked
+-- for, not indexed: with the screen taken out from under the gun there are
+-- no Buttons, and putting the gun away would throw here, before the rest of
+-- it was put away (ThirdPersonAimController's drawnAims)
 function TouchInputController:setAimShown(on: boolean)
-	local button = self.gui.Buttons:FindFirstChild("AimButton")
+	local buttons = self.gui:FindFirstChild("Buttons")
+	local button = buttons and buttons:FindFirstChild("AimButton")
 	if not button then
 		return
 	end

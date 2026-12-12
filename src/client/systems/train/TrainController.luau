@@ -899,6 +899,10 @@ function TrainController:onStart()
 		prompt:SetAttribute("UsableWithBarrel", true)
 		-- Looked at and away from with a whoosh (PromptHighlightController)
 		prompt:SetAttribute("ProximitySounds", true)
+		-- Pressed by the click itself, no hold (PromptHighlightController's
+		-- PressOnClick; the user, 12-07: "for fill barrel and sell oil
+		-- actions remove the 0.7s wait time")
+		prompt:SetAttribute("PressOnClick", true)
 		-- Looked at by the platform itself, never by the model round it: with
 		-- the tag on a part loose in the train, that would be the whole train
 		local hitTarget = Instance.new("ObjectValue")

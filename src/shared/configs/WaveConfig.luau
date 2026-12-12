@@ -46,14 +46,33 @@ return {
 	--   waves 10-30  steep: a careful beginner tops out around wave 30
 	--   wave 30+     slow (+1.25 a wave): an expert's extra damage carries
 	--                them past the hour mark
+	--
+	-- Waves 1-25 cut down (the user, 12-11: "wave 25 should have 75
+	-- zombies, and between wave 6 and 24 smooth it, wave 6 should have 15
+	-- zombies", and waves 1-5 a gentle line up to it): 2 of the planned ones
+	-- on wave 1, 4 on wave 6, up to 40 on wave 25, in a straight line, the
+	-- boss waves too (were 10 up to 18, 40 on wave 10, 20 up to 28, 60 on
+	-- wave 20, then 42 up to 51); the totals are FodderCurve's, below -- the
+	-- rest of each wave one-shot Blimes. From 26 on to 29's 60 as before.
+	--
+	-- And night by night up again (the user, 12-11: "tripe the zombie count
+	-- for first 5 waves, 2.5x ... wave 6-10, 2x ... 11-15 wave, and 1.5x"
+	-- 16-20): these planned ones times that, so the mix stays the same --
+	-- x3 on waves 1-5, x2.5 on 6-10, x2 on 11-15, x1.5 on 16-20, as they
+	-- were from 21. Each night starts below the last one's end.
 	CountCurve = {
-		{ 1, 10 },
-		{ 9, 18 },
-		{ 10, 40 },
-		{ 11, 20 },
-		{ 19, 28 },
-		{ 20, 60 },
-		{ 21, 42 },
+		{ 1, 6 },
+		{ 3, 6 },
+		{ 4, 9 },
+		{ 5, 9 },
+		{ 6, 10 },
+		{ 10, 29 },
+		{ 11, 27 },
+		{ 15, 42 },
+		{ 16, 34 },
+		{ 20, 46 },
+		{ 21, 32 },
+		{ 25, 40 },
 		{ 29, 60 },
 		{ 30, 120 },
 		{ 31, 69 },
@@ -155,11 +174,119 @@ return {
 	Boss = "KingHajdhal",
 	BossEvery = 10,
 
-	-- How much of its base Health each boss after the first adds. At 1 the
-	-- boss has its Health on wave 10, twice that on wave 20, three times on
-	-- wave 30 -- so it stays a fight for a player who has maxed their gun.
-	-- 0 for the same boss every time.
-	BossHealthGrowth = 1,
+	-- How much of its base Health each boss after the first adds. At 2 (12-06,
+	-- the user: "10k, then plus 20k: the second boss has 30k, the third 50k")
+	-- the boss has 10k on wave 10, 30k on wave 20, 50k on wave 30, 590k on
+	-- wave 300. Was 1 (10k, 20k, 30k). 0 for the same boss every time.
+	BossHealthGrowth = 2,
+
+	-- And it grows in size with it: each boss after the first is this much
+	-- bigger than the base model (+5% a boss), up to BossScaleMax times. The
+	-- base boss is ~25 studs tall and the hall door ~36, so past ~1.4 its head
+	-- goes through the hall roof once it walks in to the tank.
+	BossScaleGrowth = 0.05,
+	BossScaleMax = 2,
+
+	-- ZOMBIES TOUGHEN UP (12-06, the user: "increase the HP of the zombies by
+	-- 1% every wave from wave 25"): every zombie but the boss has this much
+	-- more of its Health per wave past HealthGrowthFrom, on a straight line
+	-- (not compounding): +10% on wave 35, +100% on 125, +275% on 300.
+	HealthGrowthFrom = 25,
+	HealthGrowthPerWave = 0.01,
+
+	-- LEVEL 1 ZOMBIES COME IN FOURS (12-06, the user: more level 1 zombies in
+	-- the first waves, more satisfying, not harder): every SplitEnemy the wave
+	-- plans spawns as SplitCount of them, each with 1 / SplitCount of its
+	-- Health, damage and bones. At 4 a 100 HP Blime is four 25 HP ones: one
+	-- T1 shot (35) each, so a wave has twice the zombies of the pairs but the
+	-- same shots to clear, total health, damage and bones. Was 2 (pairs, 50 HP
+	-- = two shots). Nil SplitEnemy for none.
+	SplitEnemy = "Blime",
+	SplitCount = 4,
+
+	-- EARLY FODDER (12-06, the user: "wave 5 60, wave 7 65, wave 9 75"): up
+	-- to FodderUntil, a wave short of FodderCurve's count ({ wave, zombies },
+	-- straight lines between) is topped up to it with split SplitEnemy
+	-- (one-shot 25 HP Blimes). The planner swaps Blimes for Blooms and
+	-- Mirojanes from wave 5, so the top-up is what keeps the horde growing.
+	--
+	-- Now the whole wave up to wave 25 (the user, 12-11): 8, 10, 11, 13, 14
+	-- on waves 1-5, then 15 on wave 6 up to 75 on wave 25 in a straight line
+	-- -- 28 on the first boss wave, 59 on the second -- the boss on top. Were
+	-- 40 up to 75, 91 and 78 to 93.
+	--
+	-- Then each night's waves times its own (the user, 12-11): x3 on waves
+	-- 1-5, x2.5 on 6-10, x2 on 11-15, x1.5 on 16-20, 21-25 as they were.
+	-- Every wave its own point, so each is exactly that.
+	FodderUntil = 25,
+	FodderCurve = {
+		-- night 1, x3 (were 8, 10, 11, 13, 14)
+		{ 1, 24 }, { 2, 30 }, { 3, 33 }, { 4, 39 }, { 5, 42 },
+		-- night 2, x2.5 (were 15, 18, 21, 24, 28)
+		{ 6, 38 }, { 7, 45 }, { 8, 53 }, { 9, 60 }, { 10, 70 },
+		-- night 3, x2 (were 31, 34, 37, 40, 43)
+		{ 11, 62 }, { 12, 68 }, { 13, 74 }, { 14, 80 }, { 15, 86 },
+		-- night 4, x1.5 (were 47, 50, 53, 56, 59)
+		{ 16, 71 }, { 17, 75 }, { 18, 80 }, { 19, 84 }, { 20, 89 },
+		-- night 5, as it was
+		{ 21, 62 }, { 22, 66 }, { 23, 69 }, { 24, 72 }, { 25, 75 },
+	},
+
+	-- MID-GAME HORDE (12-06, the user: "from wave 11 to 30 there must always
+	-- be a good bunch of level 1"): from FodderExtraFrom to FodderExtraUntil
+	-- every wave gets FodderExtraCurve's count of split SplitEnemy (one-shot
+	-- Blimes) ON TOP of what it plans: 55 on wave 11, 45 on 20, 30 on 30, then
+	-- none -- the late waves are left to get hard. Easy kills: on wave 11 they
+	-- add ~18% to the wave's health, on wave 30 ~2%.
+	-- From 26 now: up to wave 25 the wave's whole size is FodderCurve's (the
+	-- user, 12-11), these on top of it no more
+	FodderExtraFrom = 26,
+	FodderExtraUntil = 30,
+	FodderExtraCurve = {
+		{ 11, 55 },
+		{ 20, 45 },
+		{ 30, 30 },
+	},
+
+	-- BOSS WAVE HORDE (12-06, the user: "for the boss ... 90, no more"): a
+	-- boss wave with fewer than BossWaveFloor zombies (the boss not counted)
+	-- is topped up to it with fodder: split Blimes, and BossFodderBloomShare
+	-- of them Blooms (FodderSecond, 200 HP) -- easy kills that make the boss
+	-- arrive with a crowd. Waves already that big get nothing.
+	-- None now (the user, 12-11: waves 6 to 25 "smooth"): waves 10 and 20 on
+	-- FodderCurve's line like the rest, the boss on top -- 28 and 59 (were 90
+	-- both); from wave 30 the waves are bigger than 90 anyway.
+	BossWaveFloor = 0,
+	FodderSecond = "Bloom",
+	BossFodderBloomShare = 1 / 3,
+
+	-- WHERE THE HORDE GATHERS (12-06, the user: spawn them farther so a horde
+	-- forms, and the boss wave's zombies with the boss): zombies come out
+	-- around a point SpawnFromFront studs back along the ZombiePart from its
+	-- edge nearest the tank (was 0: right at that edge), and on a boss wave
+	-- around the BossPart instead (BossWaveAtBoss), so the whole wave walks
+	-- the lane together. SpawnDensity still decides how tightly they pack.
+	SpawnFromFront = 100,
+	BossWaveAtBoss = true,
+
+	-- MINI BOSSES (12-06, the user: "from wave 15 ... take one zombie type,
+	-- 2x to 3x his size, 5x more HP ... the higher the waves, the more mini
+	-- boss"): from MiniBossFrom, MiniBossFirst of the wave's zombies are
+	-- picked at random to come out as mini bosses, and one more every
+	-- MiniBossEvery waves after (wave 15: 1, 20: 2, 25: 3 ... 100: 18), never
+	-- more than MiniBossMaxShare of the wave. A mini boss is drawn
+	-- MiniBossScale times bigger (rolled between the two), with
+	-- MiniBossHealth times the health and MiniBossReward times the bones.
+	-- Types in MiniBossSkip are never picked (a giant bomber still only
+	-- blows up once).
+	MiniBossFrom = 15,
+	MiniBossFirst = 1,
+	MiniBossEvery = 5,
+	MiniBossMaxShare = 0.15,
+	MiniBossScale = { 2, 3 },
+	MiniBossHealth = 5,
+	MiniBossReward = 5,
+	MiniBossSkip = { Bomber = true },
 
 	-- THE RUN LOST: when the tank is destroyed the zombies still standing burn
 	-- down over a few seconds instead of vanishing. Every SunriseTickInterval

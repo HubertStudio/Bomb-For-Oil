@@ -63,6 +63,18 @@ return Schema.define({
 		-- spawns (TeslaGunService).
 		TeslaGun = Schema.bool(false),
 
+		-- Barracks boosts: for each defence, the boost level bought in the Lobby's Barracks, from 0 (none) up to
+		-- BarracksBoostConfig.MaxBoost (BarracksService). One line per defence in BarracksBoostConfig.Defences. The
+		-- Tesla Tower has no boost (12-06); a save that still holds TeslaTower = 0 loads fine, keys not listed are kept.
+		BarracksBoost = Schema.map({
+			Fence = Schema.int(0):min(0):max(7),
+			Trap = Schema.int(0):min(0):max(7),
+			MachineGun = Schema.int(0):min(0):max(7),
+			ArcherTower = Schema.int(0):min(0):max(7),
+			Canon = Schema.int(0):min(0):max(7),
+			Mortar = Schema.int(0):min(0):max(7),
+		}),
+
 		EquippedBomb = Schema.string("B1"),
 		-- "" while none is equipped: a new player has neither a totem nor a class
 		EquippedTotem = Schema.string(""),

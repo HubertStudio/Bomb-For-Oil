@@ -35,6 +35,7 @@ local castRays = shared("castRays")
 local isThirdPerson = shared("isThirdPerson")
 local isPointerOverButton = shared("isPointerOverButton")
 local cameraOffsets = shared("cameraOffsets")
+local zoomCameraTo = shared("zoomCameraTo")
 
 local UserGameSettings = UserSettings():GetService("UserGameSettings")
 
@@ -67,34 +68,160 @@ local SHOULDER_EASE = 12
 local SHOULDER_LAYER = "Shoulder"
 local SHOULDER_BIND = "BlasterShoulder"
 
+--[=[
+	The camera in close with a gun in the hands (the user, 12-11: "zoom in the
+	camera this close on third person when the player equips a gun, and unzoom
+	when he equips other thing, or when he unequips the gun"): in to GUN_ZOOM
+	studs as a gun comes into the hands in third person, and back out to the
+	zoom it had as the gun leaves them -- put away, or another tool taken out.
+	Not from first person, nor further in than the player already was: only
+	ever closer. Through zoomCameraTo, which holds the zoom limits shut for
+	ZOOM_HOLD seconds while the camera gets there.
+]=]
+local GUN_ZOOM = 5
+local ZOOM_HOLD = 0.1
+-- Taken out again this soon after going back out, the camera is still on its
+-- way: the zoom to go back to is where that was headed, not where it has got to
+local REDRAW_TIME = 0.5
+
+-- The zoom to go back out to and the character it was taken in on, while a
+-- gun took the camera in; whether a gun was in the hands last frame; and
+-- where the camera last went back out to, and when
+local gunZoom: { back: number, character: Model? }? = nil
+local gunWasInHands = false
+local zoomedOut: { distance: number, at: number }? = nil
+
+-- A gun just came into the hands (true) or left them (false)
+local function gunInHandsChanged(inHands: boolean)
+	if inHands then
+		gunZoom = nil
+		if player.CameraMode == Enum.CameraMode.LockFirstPerson or not isThirdPerson() then
+			return
+		end
+		local distance = (camera.CFrame.Position - camera.Focus.Position).Magnitude
+		if zoomedOut and os.clock() - zoomedOut.at < REDRAW_TIME then
+			distance = zoomedOut.distance
+		end
+		if distance <= GUN_ZOOM + 0.5 then
+			return
+		end
+		gunZoom = { back = distance, character = player.Character }
+		zoomCameraTo(GUN_ZOOM, ZOOM_HOLD)
+		return
+	end
+
+	local zoom = gunZoom
+	gunZoom = nil
+	-- Not into a new life (it starts at its own zoom: RealismHelper), nor out
+	-- of a first person the player scrolled into with the gun out -- but out
+	-- of an aim down the sights let go as the gun went: on its way back out
+	-- already, the zoom limits held shut past first person (zoomCameraTo)
+	local goingOut = isThirdPerson() or player.CameraMinZoomDistance > 1.5
+	if not zoom or zoom.character ~= player.Character or not goingOut then
+		return
+	end
+	zoomedOut = { distance = zoomCameraTo(zoom.back, ZOOM_HOLD), at = os.clock() }
+end
+
 -- How far over the shoulder the camera is now (0 not at all, 1 all the way),
--- where it is going, and whether it is being eased every frame
+-- and whether it is being eased every frame
 local shoulderBlend = 0
-local shoulderWanted = 0
 local shoulderBound = false
+-- Whether the "Shoulder" layer is on the camera offset now
+local shoulderOn = false
 
 --[=[
-	The shoulder's shift, every frame while it is wanted or easing back: along
-	the camera's own right, whichever way the character faces -- turned to
-	the mouse, it would swing the camera about with it -- written as the
-	offset in the root's space it is given in. None at all in first person, at
-	once: the camera is the eyes there.
+	The step is bound from whichever script draws the gun -- each gun's own
+	LocalScript -- and Roblox takes a script's render-step bindings with it
+	when that script is destroyed: a gun destroyed while drawn (a new tier, the
+	gun given anew) took the step at the shoulder's full shift and left
+	`shoulderBound` up, so nothing bound it again and the camera stayed over
+	the shoulder with no gun out (the user, 12-09, after the first fix: "the
+	camera right shift third person is not yet solved"). So it is bound for good
+	from a script that stays all session (start, from BlasterUiController), and
+	till then one that has stopped running is taken for gone and bound anew.
+]=]
+local shoulderKept = false
+-- When the step last ran (os.clock), and how long without a run before its
+-- binding is taken for gone
+local shoulderLastStep = -math.huge
+local SHOULDER_GONE = 0.5
+
+--[=[
+	The aims drawn now, from enable to disable. The camera goes over the
+	shoulder while the gun of one of them is in the local character's hands,
+	looked at every frame rather than taken on the guns' word: a gun whose
+	putting away broke off before its aim was let go of -- its unequip
+	throwing on the way -- or that left the hands with nothing putting it
+	away kept the camera over the shoulder with no gun out (the user, 12-09:
+	"sometimes the 3rd person camera bugs it stays at the right shift as if
+	i have the gun equipped, but i do not have the gun equiped anymore").
+]=]
+local drawnAims: { [any]: boolean } = {}
+
+-- Whether `aim` is drawn with its gun in the local character's hands
+local function inHands(aim: any): boolean
+	local character = player.Character
+	return aim.enabled == true and character ~= nil and aim.blaster.Parent == character
+end
+
+-- 1 while a drawn aim's gun is in the hands, 0 with none
+local function shoulderWanted(): number
+	for aim in drawnAims do
+		if inHands(aim) then
+			return 1
+		end
+	end
+	return 0
+end
+
+--[=[
+	The shoulder's shift, every frame while a gun in the hands wants it or it
+	is easing back: along the camera's own right, whichever way the character
+	faces -- turned to the mouse, it would swing the camera about with it --
+	written as the offset in the root's space it is given in. None at all in
+	first person, at once: the camera is the eyes there.
 ]=]
 local function stepShoulder(deltaTime: number)
+	shoulderLastStep = os.clock()
+	-- A drawn aim whose gun was destroyed: its script went with it, so
+	-- nothing of its own will ever let it go
+	for aim in drawnAims do
+		if aim.blaster.Parent == nil then
+			aim:letGo()
+		end
+	end
+
+	local wanted = shoulderWanted()
+	-- In close while a gun is in the hands, back out as it leaves them
+	if (wanted == 1) ~= gunWasInHands then
+		gunWasInHands = wanted == 1
+		gunInHandsChanged(gunWasInHands)
+	end
+	-- Nothing to ease: off the shoulder, with no gun in the hands wanting it
+	if wanted == 0 and shoulderBlend <= 0 and not shoulderOn then
+		if not shoulderKept then
+			RunService:UnbindFromRenderStep(SHOULDER_BIND)
+			shoulderBound = false
+		end
+		return
+	end
+
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not root or not isThirdPerson() then
 		shoulderBlend = 0
 	else
-		shoulderBlend += (shoulderWanted - shoulderBlend) * (1 - math.exp(-SHOULDER_EASE * deltaTime))
-		if shoulderWanted == 0 and shoulderBlend < 0.01 then
+		shoulderBlend += (wanted - shoulderBlend) * (1 - math.exp(-SHOULDER_EASE * deltaTime))
+		if wanted == 0 and shoulderBlend < 0.01 then
 			shoulderBlend = 0
 		end
 	end
 
 	if shoulderBlend <= 0 or not root then
 		cameraOffsets.set(SHOULDER_LAYER, nil)
-		if shoulderWanted == 0 then
+		shoulderOn = false
+		if wanted == 0 and not shoulderKept then
 			RunService:UnbindFromRenderStep(SHOULDER_BIND)
 			shoulderBound = false
 		end
@@ -102,13 +229,23 @@ local function stepShoulder(deltaTime: number)
 	end
 	local shift = camera.CFrame.RightVector * SHOULDER_RIGHT + Vector3.yAxis * SHOULDER_UP
 	cameraOffsets.set(SHOULDER_LAYER, (root :: BasePart).CFrame:VectorToObjectSpace(shift) * shoulderBlend)
+	shoulderOn = true
 end
 
--- Over the shoulder from now on, or back off it, eased (stepShoulder)
-local function wantShoulder(on: boolean)
-	shoulderWanted = if on then 1 else 0
-	if on and not shoulderBound then
+-- The shoulder eased every frame from now on (stepShoulder), till no gun in
+-- the hands wants it and it is all the way back
+local function bindShoulder()
+	if shoulderKept then
+		return
+	end
+	-- Gone with the script of a gun destroyed since (shoulderKept)
+	if shoulderBound and os.clock() - shoulderLastStep > SHOULDER_GONE then
+		RunService:UnbindFromRenderStep(SHOULDER_BIND)
+		shoulderBound = false
+	end
+	if not shoulderBound then
 		shoulderBound = true
+		shoulderLastStep = os.clock()
 		-- Just before the camera scripts move the camera, so this frame's
 		-- picture is drawn from the shift
 		RunService:BindToRenderStep(SHOULDER_BIND, Enum.RenderPriority.Camera.Value - 1, stepShoulder)
@@ -131,7 +268,12 @@ local aiming = nil
 	so the gun in hand points where the shots go.
 ]=]
 function ThirdPersonAimController.getAimDirection(): Vector3?
-	return aiming and aiming.aimDirection
+	-- Only while its gun is in the hands: an aim never let go of went on
+	-- turning the arms after a gun no longer there (drawnAims)
+	if aiming and inHands(aiming) then
+		return aiming.aimDirection
+	end
+	return nil
 end
 
 function ThirdPersonAimController.new(blaster: Tool, guiController)
@@ -237,6 +379,20 @@ function ThirdPersonAimController:releaseAutoRotate()
 end
 
 function ThirdPersonAimController:update(deltaTime: number)
+	-- Its gun out of the hands with the aim never let go of (drawnAims): what
+	-- it holds let go of -- the walk's turning, the arms' aim -- rather than
+	-- steering a character it is not in the hands of
+	if not inHands(self) then
+		self:releaseAutoRotate()
+		self.aimDirection = nil
+		if aiming == self then
+			aiming = nil
+		end
+		return
+	end
+	-- In the hands: over the shoulder, whatever let that go
+	bindShoulder()
+
 	local character = self.blaster.Parent
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 
@@ -276,11 +432,23 @@ function ThirdPersonAimController:update(deltaTime: number)
 end
 
 function ThirdPersonAimController:enable()
+	-- Still drawn from a putting away that broke off before letting it go
+	-- (drawnAims): let go of first, then set up whole -- its every-frame step
+	-- bound anew, which a gun put away since may have taken with its own, as
+	-- every gun's goes by one name
 	if self.enabled then
-		return
+		self:disable()
+	end
+	-- Any other aim still drawn for a gun out of the hands let go of too: its
+	-- step goes by this one's name, so putting this gun away would take both
+	for aim in drawnAims do
+		if not inHands(aim) then
+			aim:disable()
+		end
 	end
 	self.enabled = true
-	wantShoulder(true)
+	drawnAims[self] = true
+	bindShoulder()
 
 	-- After the camera has moved this frame, so the mouse's ray is cast from
 	-- where the picture is drawn from; alongside the view model
@@ -298,9 +466,9 @@ function ThirdPersonAimController:disable()
 		return
 	end
 	self.enabled = false
-	-- Eased back off the shoulder (stepShoulder) -- unless another gun is out
-	-- the same moment, which wants it again
-	wantShoulder(false)
+	-- Eased back off the shoulder (stepShoulder), unless another gun in the
+	-- hands still wants it
+	drawnAims[self] = nil
 
 	RunService:UnbindFromRenderStep(BIND_NAME)
 	self:releaseAutoRotate()
@@ -314,6 +482,41 @@ end
 
 function ThirdPersonAimController:destroy()
 	self:disable()
+end
+
+--[=[
+	Let go of an aim whose gun was destroyed while drawn: what it held given
+	back, its every-frame step left alone -- gone with the gun's script -- unless
+	no other gun is drawn, as every gun's goes by one name.
+]=]
+function ThirdPersonAimController:letGo()
+	self.enabled = false
+	drawnAims[self] = nil
+	if next(drawnAims) == nil then
+		RunService:UnbindFromRenderStep(BIND_NAME)
+	end
+	self:releaseAutoRotate()
+	pcall(self.guiController.setPointer, self.guiController, nil, false)
+	self.aimDirection = nil
+	if aiming == self then
+		aiming = nil
+	end
+end
+
+--[=[
+	The shoulder's step bound for good, from a script that stays all session
+	(BlasterUiController's start), so no gun destroyed takes it (shoulderKept).
+	Cheap while no gun is out: a look at the drawn aims, then back.
+]=]
+function ThirdPersonAimController.start()
+	if shoulderKept then
+		return
+	end
+	shoulderKept = true
+	RunService:UnbindFromRenderStep(SHOULDER_BIND)
+	shoulderBound = true
+	shoulderLastStep = os.clock()
+	RunService:BindToRenderStep(SHOULDER_BIND, Enum.RenderPriority.Camera.Value - 1, stepShoulder)
 end
 
 return ThirdPersonAimController

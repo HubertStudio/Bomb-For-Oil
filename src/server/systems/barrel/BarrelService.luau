@@ -53,6 +53,8 @@ local BarrelService = {
 
     -- [player] = true while they are standing at the tank filling a barrel
     _reloading = {},
+    -- [player] = what lets them go from the tank (_hold), while they are held
+    _releases = {},
 }
 
 -- The petrol each of `player`'s barrels takes from the tank
@@ -177,7 +179,15 @@ function BarrelService:_hold(player, humanoid: Humanoid)
     -- fills, and lifts it overhead once it is full
     player:SetAttribute("BarrelFilling", true)
 
-    return function()
+    local released = false
+    local function release()
+        if released then
+            return
+        end
+        released = true
+        if self._releases[player] == release then
+            self._releases[player] = nil
+        end
         self._reloading[player] = nil
         player:SetAttribute("BarrelFilling", nil)
 
@@ -197,6 +207,9 @@ function BarrelService:_hold(player, humanoid: Humanoid)
             * ClassService:GetMultiplier(player, "Speed")
         humanoid.JumpPower = if type(jump) == "number" then jump else 50
     end
+    -- Kept, so a fill that goes wrong part way still lets them go (onStart)
+    self._releases[player] = release
+    return release
 end
 
 function BarrelService:onInit()
@@ -204,6 +217,7 @@ function BarrelService:onInit()
     -- instance for the life of the server
     Players.PlayerRemoving:Connect(function(player)
         self._reloading[player] = nil
+        self._releases[player] = nil
         self._barrelQuantity[player] = nil
         self._barrelLevel[player] = nil
         self._barrelAmount[player] = nil
@@ -225,7 +239,31 @@ for _, player in Players:GetPlayers() do
 end
 
 function BarrelService:onStart()
+    -- A fill that errors part way must never leave them held at the tank with
+    -- BarrelFilling on and _reloading set -- every fill after it refused, the
+    -- tank shut on their screen for good (the user, 12-11: "suddenly i
+    -- couldnt fill the barrels anymore ... This should never happen again!").
+    -- So it runs protected, and is let go of whatever happened.
+    local fillBarrel
     pickupBarrel:OnRequest(function(user)
+        local ok, result = pcall(fillBarrel, user)
+        if ok then
+            return result
+        end
+        warn("BarrelService: a barrel fill went wrong:", result)
+        local player = toPlayer(user)
+        if player then
+            local release = self._releases[player]
+            if release then
+                pcall(release)
+            end
+            self._reloading[player] = nil
+            player:SetAttribute("BarrelFilling", nil)
+        end
+        return false
+    end)
+
+    fillBarrel = function(user)
         local player = toPlayer(user)
         if not player then return false end
 
@@ -346,13 +384,18 @@ player:SetAttribute("BarrelCount", count)
         release()
 
         return true
-    end)
+    end
 
     putdownBarrel:OnRequest(function(user)
         local player = toPlayer(user)
-        if not player:GetAttribute("Barrel") then return false end
-        if self._barrelQuantity[player] == 0 then return false end
-        PetrolService:AddPetrol(self._barrelQuantity[player])
+        if not player or not player:GetAttribute("Barrel") then return false end
+        -- A barrel in hand always goes down, whatever it holds: one with no
+        -- petrol on record was refused before and stuck in hand for good,
+        -- the tank shut for them (_refreshFill on the client)
+        local petrol = self._barrelQuantity[player] or 0
+        if petrol > 0 then
+            PetrolService:AddPetrol(petrol)
+        end
 
         
 

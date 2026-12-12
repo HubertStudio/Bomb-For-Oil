@@ -38,8 +38,8 @@ local Electrocution = shared("Electrocution")
 --
 -- One blown up ("Blasted") -- by a trap or a mortar shell (RecentBlasts) --
 -- is thrown high into the air away from the blast, higher and further the
--- closer it stood; one a tier V gun's bullet killed (RecentShots), the same
--- way along the bullet's path. It tumbles every which way, its limbs
+-- closer it stood; one a tier II+ gun's bullet killed (RecentShots), the same
+-- way along the bullet's path, higher each tier. It tumbles every which way, its limbs
 -- thrashing the whole way up and down. It comes down where its lowest point
 -- meets the ground, rolls on into it, bounces and skids, turning as it
 -- slides, and tips over flat like dead weight -- landing with a thud and
@@ -1270,7 +1270,9 @@ local function startDeath(model: Model)
 		local spread = death.spread or BLAST_SPREAD
 		local away = CFrame.fromAxisAngle(Vector3.yAxis, random:NextNumber(-spread, spread))
 			:VectorToWorldSpace(death.away)
-		local height = (BLAST_HEIGHT_MIN + (BLAST_HEIGHT_MAX - BLAST_HEIGHT_MIN) * power) * vary()
+		-- A higher-tier gun's kill goes up `lift` times as high (RecentShots'
+		-- LAUNCH_BY_TIER); a blast's is 1
+		local height = (BLAST_HEIGHT_MIN + (BLAST_HEIGHT_MAX - BLAST_HEIGHT_MIN) * power) * vary() * (death.lift or 1)
 		local rise = math.sqrt(2 * BLAST_GRAVITY * height)
 		local throw = (BLAST_THROW_MIN + (BLAST_THROW_MAX - BLAST_THROW_MIN) * power) * vary()
 
@@ -1516,8 +1518,9 @@ end
 -- will hit the ground -- or
 -- { style = "Shocked", forward = <flat facing>, shockFrom = <0..>, seed } for
 -- one electrocuted, or { style = "Blasted", away = <flat direction>, power =
--- <0..1>, spread = <radians>? } for one blown up -- `spread` how far off `away`
--- it may go either way, BLAST_SPREAD if not given. It may be changed until the
+-- <0..1>, spread = <radians>?, lift = <number>? } for one blown up -- `spread`
+-- how far off `away` it may go either way, BLAST_SPREAD if not given; `lift`
+-- times as high as a blast throws it, 1 if not given. It may be changed until the
 -- death starts, which marks it `started`.
 local function RenderDestroy(model: Model?, limbs: { any }?, death: { [string]: any }?)
 	if not model then

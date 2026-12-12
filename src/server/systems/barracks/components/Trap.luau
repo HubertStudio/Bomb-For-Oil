@@ -61,6 +61,15 @@ function Trap.new(part: BasePart, npcSystem)
 	}, Trap)
 end
 
+--[=[
+	Its damage read again off the part: a barracks boost coming or going
+	changes what a trap already in the ground does
+	(BarracksService:_applyBoost).
+]=]
+function Trap:Retune()
+	self._damage = self._part:GetAttribute("Damage") or 0
+end
+
 function Trap:IsSpent(): boolean
 	return self._spent
 end

@@ -13,12 +13,13 @@ local ns = Net.Client("Blaster")
 local replicateShotEvent = ns:Event("ReplicateShot")
 
 local function onReplicateShotEvent(blaster: Tool, position: Vector3, rayResults: { castRays.RayResult })
-	-- A tier V gun's bullets throw the zombies they kill along their path
-	-- (RecentShots): each one's line, from the shooter's eye -- where the
-	-- server cast it from, not the muzzle drawn below -- to where it stopped
+	-- A tier II+ gun's bullets throw the zombies they kill along their path,
+	-- higher each tier (RecentShots): each one's line, from the shooter's eye
+	-- -- where the server cast it from, not the muzzle drawn below -- to where
+	-- it stopped
 	if RecentShots.Throws(blaster) then
 		for _, rayResult in rayResults do
-			RecentShots.Ray(position, rayResult.position)
+			RecentShots.Ray(position, rayResult.position, blaster)
 		end
 	end
 

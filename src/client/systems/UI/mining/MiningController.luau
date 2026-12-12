@@ -242,6 +242,15 @@ local QuickZone = shared("QuickZone")
 local MINE_HEADROOM = 10
 -- What the Go To Base button says (the X key is shown on it beside the words)
 local BASE_BUTTON_TEXT = "BACK TO BASE"
+-- Its wiggle (_watchBaseWiggle, nudge): NUDGE_FIRST seconds after it comes
+-- up, then every BASE_NUDGE_EVERY seconds it stays -- tipped NUDGE_DEGREES
+-- one way and the other for NUDGE_LENGTH seconds, NUDGE_SWING seconds a
+-- swing, the last few dying away
+local NUDGE_FIRST = 3
+local BASE_NUDGE_EVERY = 15
+local NUDGE_LENGTH = 2
+local NUDGE_DEGREES = 12
+local NUDGE_SWING = 0.12
 local RNG = Random.new()
 
 local MiningController = {
@@ -259,6 +268,9 @@ local MiningController = {
 	_pocketPromptRefresh = {},
 	-- [drill] = how many of its hoses are showing
 	_hoseAmount = {},
+	-- Whether this player has gone home with Go To Base this match: its
+	-- button's wiggles stop for good (_watchBaseWiggle)
+	_wentHome = false,
 }
 
 -- Fires (hose: number, pipeClone: Model?) whenever a hose's pipe is added
@@ -1521,6 +1533,11 @@ function MiningController:onInit()
 		-- there wherever the look reaches its face from -- a big pocket's middle
 		-- is far behind it (PromptSetup's ProximityAdder, on the prompt)
 		ProximityPrompt:SetAttribute("ProximityAdder", model:GetExtentsSize().Magnitude / 2)
+		-- Connected by the click itself, no hold -- a finger's by a tap -- with
+		-- the hands empty too, not only with the bomb in them (the user, 12-10:
+		-- "petrol pockets should be one tap to connect even if you have nothing
+		-- equipped"; PromptHighlightController's PressOnClick)
+		ProximityPrompt:SetAttribute("PressOnClick", true)
 		PromptSetup.apply(ProximityPrompt)
 
 		-- What pressing it does: hook a hose up -- and that only. Taking one off
@@ -1736,6 +1753,128 @@ function MiningController:_watchMineZone()
 	end)
 end
 
+-- One wiggle of the To Base button, unless one of its own is still going:
+-- tipped one way, then the other, the last swings dying away, level again at
+-- the end (NUDGE_*) -- the Cutscene place's (its DayNightController's), word
+-- for word. Its Cap and Base turn, not the button itself: the button stands
+-- in the column's list, and what a UIListLayout places is drawn level
+-- whatever its own Rotation. The Base, under the Cap, is carried round the
+-- button's middle as it turns, so the two stay one piece; the Cap's own
+-- middle is near enough the button's that it only turns (its Position is the
+-- press spring's: UiButton).
+local nudging: { [GuiObject]: boolean } = {}
+local function nudge(button: GuiObject)
+	local cap = button:FindFirstChild("Cap") :: GuiObject?
+	local base = button:FindFirstChild("Base") :: GuiObject?
+	if nudging[button] or not cap then
+		return
+	end
+	nudging[button] = true
+	-- The Base's middle from the button's, in pixels, and how far it has been
+	-- moved for the turn so far: added to its Position and taken off again,
+	-- so a change made to it meanwhile is kept -- in whole pixels, as a
+	-- UDim2's offset holds no fractions: steps rounded one at a time left the
+	-- Base 5 pixels astray after a wiggle
+	local fromMiddle = Vector2.zero
+	if base then
+		fromMiddle = (base.AbsolutePosition + base.AbsoluteSize / 2)
+			- (button.AbsolutePosition + button.AbsoluteSize / 2)
+	end
+	local moved = Vector2.zero
+	local function turn(degrees: number)
+		cap.Rotation = degrees
+		if base then
+			base.Rotation = degrees
+			local angle = math.rad(degrees)
+			local cos, sin = math.cos(angle), math.sin(angle)
+			local turned = Vector2.new(fromMiddle.X * cos - fromMiddle.Y * sin, fromMiddle.X * sin + fromMiddle.Y * cos)
+			local shift = turned - fromMiddle
+			local want = Vector2.new(math.round(shift.X), math.round(shift.Y))
+			local step = want - moved
+			base.Position += UDim2.fromOffset(step.X, step.Y)
+			moved = want
+		end
+	end
+	local angle = Instance.new("NumberValue")
+	angle.Changed:Connect(turn)
+	task.spawn(function()
+		local swings = math.max(2, math.round(NUDGE_LENGTH / NUDGE_SWING))
+		for index = 1, swings do
+			-- Full swings, then the last four dying away to level
+			local share = math.min(1, (swings - index) / 4)
+			local side = if index % 2 == 1 then 1 else -1
+			local swing = TweenService:Create(
+				angle,
+				TweenInfo.new(NUDGE_SWING, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
+				{ Value = NUDGE_DEGREES * share * side }
+			)
+			swing:Play()
+			swing.Completed:Wait()
+		end
+		angle:Destroy()
+		turn(0)
+		nudging[button] = nil
+	end)
+end
+
+-- At or under this a UIScale has the piece shrunk away to nothing
+local SHRUNK = 0.05
+
+-- Whether `object` is on the screen: it and everything it is in shown, none
+-- of it shrunk away (SHRUNK), in a ScreenGui that is on
+local function onScreen(object: GuiObject): boolean
+	local at: Instance? = object
+	while at and not at:IsA("ScreenGui") do
+		if at:IsA("GuiObject") then
+			if not at.Visible then
+				return false
+			end
+			local scale = at:FindFirstChildOfClass("UIScale")
+			if scale and scale.Scale <= SHRUNK then
+				return false
+			end
+		end
+		at = at.Parent
+	end
+	if not (at and at:IsA("ScreenGui") and at.Enabled) then
+		return false
+	end
+	local scale = at:FindFirstChildOfClass("UIScale")
+	return not (scale and scale.Scale <= SHRUNK)
+end
+
+--[=[
+	The To Base button's wiggles (nudge), as the Cutscene place has them (its
+	DayNightController's _watchWiggles), but every BASE_NUDGE_EVERY seconds,
+	and only till the player first goes home with it -- the button or its X
+	key, goToBase -- then never again this match (the user, 12-09: "bring from
+	cutscene, the wiggling of the Back to base button, but do it each 15
+	seconds instead of 10 seconds. I want only the back to base button (stop
+	the wiggling for all the rest of the match if the player pressed it
+	once)"). Its clock runs while the button is on the screen -- down in the
+	mine -- with the player alive, and goes back to the start whenever it is
+	not, so the first wiggle comes NUDGE_FIRST seconds after the button does.
+]=]
+function MiningController:_watchBaseWiggle(button: GuiObject)
+	local start = BASE_NUDGE_EVERY - NUDGE_FIRST
+	local shown = start
+	while true do
+		local step = task.wait(1)
+		if self._wentHome then
+			return
+		end
+		if not isLocalPlayerDead() and onScreen(button) then
+			shown += step
+			if shown >= BASE_NUDGE_EVERY then
+				shown = 0
+				nudge(button)
+			end
+		else
+			shown = start
+		end
+	end
+end
+
 function MiningController:onStart()
 	self:_watchHoses()
 	self:_showHosesRate()
@@ -1755,6 +1894,8 @@ function MiningController:onStart()
 		if not char or not inMine() then
 			return
 		end
+		-- Used: the button wiggles no more this match (_watchBaseWiggle)
+		self._wentHome = true
 		local SpawnLocation = findSpawn()
 		if not SpawnLocation then
 			warn("MiningController: no SpawnLocation in the workspace -- Go To Base has nowhere to go")
@@ -1806,6 +1947,9 @@ function MiningController:onStart()
 			task.wait(0.5)
 		end
 	end)
+
+	-- And it wiggles while it shows, till first used (_watchBaseWiggle)
+	task.spawn(self._watchBaseWiggle, self, baseAction.Button)
 
 	replicatedConnectPipe:On(function(hose, id)
 		self:ConnectHose(hose, id, true)

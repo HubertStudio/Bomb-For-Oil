@@ -1,4 +1,5 @@
 local Players = game:GetService("Players")
+local CollectionService = game:GetService("CollectionService")
 local Profiler = shared("Profiler")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
@@ -125,6 +126,85 @@ end)
 local random = Random.new()
 
 --[=[
+	On a phone (the user, 12-11: "remove from mobile the aim assist. i want now
+	if the raycast is really close to the zombie hitbox, the bullet to go to the
+	zombie hitbox then (only on mobile)"): no aim assist pulling the camera
+	(equip), and a bullet that misses everything but passes within SNAP_STUDS of
+	a living zombie's Hitbox goes into it instead (snapToZombie) -- cast again
+	straight at it, so never through a wall or a defence in the way. The
+	server takes a zombie hit within the gun's range on the client's word, so
+	it takes these too.
+]=]
+local SNAP_STUDS = 2
+-- How far into the hitbox the snapped bullet is aimed, from the nearest point
+-- on it towards its middle (0 the edge, 1 the middle): never only grazing it
+local SNAP_INTO = 0.4
+
+-- A phone, by how the player is playing now (touch), not by what the device has
+local function onTouch(): boolean
+	return UserInputService.PreferredInput == Enum.PreferredInput.Touch
+end
+
+--[=[
+	The bullet from `from` that stopped at `to` (a miss) put into the zombie it
+	passed nearest, within SNAP_STUDS of that zombie's Hitbox: the new ray result
+	and its direction (as long as `range`), or nil -- none that close, or the
+	way to it blocked.
+]=]
+local function snapToZombie(from: Vector3, to: Vector3, range: number, rayRadius: number)
+	local segment = to - from
+	local length = segment.Magnitude
+	if length < 0.1 then
+		return nil
+	end
+	local unit = segment / length
+
+	local bestModel, bestHitbox, bestPoint = nil, nil, nil
+	local bestGap, bestAlong = SNAP_STUDS, math.huge
+	for _, model in CollectionService:GetTagged(NetworkSettings.NPC_TAG) do
+		if not model:IsA("Model") or not model:IsDescendantOf(Workspace) or not aliveTarget(model) then
+			continue
+		end
+		local hitbox = model:FindFirstChild("Hitbox", true)
+		if not (hitbox and hitbox:IsA("BasePart")) then
+			continue
+		end
+		-- The bullet's point nearest the hitbox's middle, and the hitbox's
+		-- point nearest that: how far the bullet went past it
+		local along = math.clamp((hitbox.Position - from):Dot(unit), 0, length)
+		local onRay = from + unit * along
+		local inBox = hitbox.CFrame:PointToObjectSpace(onRay)
+		local half = hitbox.Size / 2
+		local onBox = hitbox.CFrame:PointToWorldSpace(Vector3.new(
+			math.clamp(inBox.X, -half.X, half.X),
+			math.clamp(inBox.Y, -half.Y, half.Y),
+			math.clamp(inBox.Z, -half.Z, half.Z)
+		))
+		local gap = (onBox - onRay).Magnitude
+		if gap < bestGap or (gap == bestGap and along < bestAlong) then
+			bestModel, bestHitbox, bestPoint = model, hitbox, onBox
+			bestGap, bestAlong = gap, along
+		end
+	end
+	if not bestModel then
+		return nil
+	end
+
+	local target = bestPoint:Lerp(bestHitbox.Position, SNAP_INTO)
+	local toTarget = target - from
+	if toTarget.Magnitude < 0.1 then
+		return nil
+	end
+	local direction = toTarget.Unit * range
+	local result = castRays(player, from, { direction }, rayRadius)[1]
+	local _, hitModel = taggedNpcFromRay(result and result.instance)
+	if hitModel ~= bestModel then
+		return nil
+	end
+	return result, direction
+end
+
+--[=[
 	Whether the ray landed on the rig's headshot part. The rig says where its
 	head is by naming a part for it, so this holds for any shape of enemy and
 	whichever way it is facing or animating.
@@ -241,6 +321,57 @@ local function aimAllowed(): boolean
 end
 -- The Tesla gun aims by the same rule (TeslaGunController)
 BlasterController.aimAllowed = aimAllowed
+
+-- Set on the local player while a click is the hold on what the dot is on
+-- rather than a shot (PromptHighlightController's PromptClick)
+local PROMPT_CLICK_ATTRIBUTE = "PromptClick"
+
+--[=[
+	Whether the click just come down is the hold on something to use rather
+	than a shot: a gun in hand with the dot on it (the user, 12-07:
+	"unequip your gun and use that system" -- PromptHighlightController puts
+	the gun away as the hold goes through), and the mouse's button the one
+	down. A touch screen's SHOOT button shoots whatever the dot is on: a
+	finger anywhere else is the hold there. The Tesla gun asks too.
+]=]
+function BlasterController.clickIsPrompts(): boolean
+	return Players.LocalPlayer:GetAttribute(PROMPT_CLICK_ATTRIBUTE) == true
+		and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+end
+
+--[=[
+	One gun out at a time, the Tesla gun's included: the one in the hands, or
+	nil. Each gun's aim assist, view model and over-the-shoulder aim run every
+	frame under one name every gun shares (BindToRenderStep), and a gun put
+	away unbinds that name -- so one put away after the next was drawn took
+	the new one's with it, the third-person aim dead for as long as that gun
+	was out (the user, 12-07: "switching from another gun (tesla gun) directly
+	to a tiered gun will break the 3rd person system": BlasterUiController
+	drew the blaster before putting the Tesla gun away). However a gun is
+	drawn -- its tool's Equipped, or BlasterUiController catching up -- the
+	one out before it is put away first.
+]=]
+local drawn = nil
+
+-- `controller`'s gun coming out (equip): the one out before it put away first,
+-- as its own unequip would
+function BlasterController.draw(controller)
+	local last = drawn
+	if last and last ~= controller and last.equipped then
+		local ok, err = pcall(last.unequip, last)
+		if not ok then
+			warn("[Blaster] putting the last gun away failed:", err)
+		end
+	end
+	drawn = controller
+end
+
+-- `controller`'s gun put away (unequip): none out, unless another came out since
+function BlasterController.holster(controller)
+	if drawn == controller then
+		drawn = nil
+	end
+end
 
 --[=[
 	Aims down the sights while the button is held, the blaster is out and it
@@ -407,6 +538,21 @@ function BlasterController:shoot()
 
 	local rayResults = castRays(player, origin.Position, rayDirections, rayRadius)
 
+	-- On a phone, a bullet that only just missed a zombie goes into it
+	-- (snapToZombie)
+	if onTouch() then
+		for index, rayResult in rayResults do
+			if rayResult.taggedHumanoid or taggedNpcFromRay(rayResult.instance) then
+				continue
+			end
+			local snapped, direction = snapToZombie(origin.Position, rayResult.position, range, rayRadius)
+			if snapped then
+				rayResults[index] = snapped
+				rayDirections[index] = direction
+			end
+		end
+	end
+
 	-- Rather than passing the entire table of rayResults to the server, we'll pass the shot origin and a list of tagged humanoids.
 	-- The server will then recalculate the ray directions from the origin and validate the tagged humanoids.
 	-- Strings are used for the indices since non-contiguous arrays do not get passed over the network correctly.
@@ -424,8 +570,9 @@ function BlasterController:shoot()
 	-- on trust like the hit itself.
 	local headshots = {}
 
-	-- A tier V gun's kill throws the zombie along the bullet's path: each one
-	-- a bullet of this shot went into, told which way it was going (RecentShots)
+	-- A tier II+ gun's kill throws the zombie along the bullet's path, higher
+	-- each tier: each one a bullet of this shot went into, told which way it
+	-- was going and by which gun (RecentShots)
 	local throws = RecentShots.Throws(self.blaster)
 
 	local didTag = false
@@ -443,7 +590,7 @@ function BlasterController:shoot()
 			if npcId then
 				taggedNpcs[tostring(index)] = npcId
 				if throws then
-					RecentShots.Hit(npcId, rayDirections[index])
+					RecentShots.Hit(npcId, rayDirections[index], self.blaster)
 				end
 				if npcModel and isHeadshot(rayResult.instance) then
 					headshots[tostring(index)] = true
@@ -553,6 +700,10 @@ function BlasterController:activate()
 	if self.activated then
 		return
 	end
+	-- The click is the hold on what the dot is on, not a shot (clickIsPrompts)
+	if BlasterController.clickIsPrompts() then
+		return
+	end
 	self.activated = true
 	-- Firing: on a touch screen the aim assist helps the whole time
 	self.aimAssistController:setFiring(true)
@@ -572,6 +723,8 @@ function BlasterController:equip()
 	if self.equipped then
 		return
 	end
+	-- The gun out before this one put away first (draw)
+	BlasterController.draw(self)
 	self.equipped = true
 
 	-- The camera is left where it is: scrolled in, the blaster is aimed down the
@@ -625,8 +778,11 @@ function BlasterController:equip()
 	)
 	self.aimAssistController:setDebug(false)
 
-	-- Enable Aim Assist
-	self.aimAssistController:enable()
+	-- Enable Aim Assist -- never on a phone, where a bullet that only just
+	-- misses a zombie goes into it instead (snapToZombie)
+	if not onTouch() then
+		self.aimAssistController:enable()
+	end
 
 	-- Enable view model
 	self.viewModelController:enable()
@@ -658,6 +814,7 @@ function BlasterController:unequip()
 		return
 	end
 	self.equipped = false
+	BlasterController.holster(self)
 
 	-- Force deactivate the blaster when unequipping it
 	self:deactivate()

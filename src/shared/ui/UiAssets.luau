@@ -93,6 +93,8 @@ return {
 	-- board in a gold rim -- for the HUD's Grid button (12-03, uploaded by the
 	-- user)
 	grid_icon = { Id = "rbxassetid://130562715451053", Size = Vector2.new(420, 420) },
+	-- The Grid button's hammer, by the hotbar (claudelucra/icons/hammer.png, 12-09)
+	hammer_icon = { Id = "rbxassetid://103686182348865", Size = Vector2.new(512, 512) },
 	heart_full = { Id = "rbxassetid://77795828033270", Size = Vector2.new(506, 444) },
 	heart_half = { Id = "rbxassetid://84034848916108", Size = Vector2.new(506, 444) },
 	heart_low = { Id = "rbxassetid://85937053442226", Size = Vector2.new(506, 444) },

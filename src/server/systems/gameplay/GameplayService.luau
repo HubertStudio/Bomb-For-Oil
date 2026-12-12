@@ -11,20 +11,26 @@ local Net = shared("Net")
 local toPlayer = shared("toPlayer")
 local settleDeadBody = shared("settleDeadBody")
 local DifficultyConfig = shared("DifficultyConfig")
+local DayNightConfig = shared("DayNightConfig")
 
 local ns = Net.Server("Gameplay")
 local stateChanged = ns:Event("StateChanged")
 local gameplayStarted = ns:Event("GameplayStarted")
 
--- The Day/Night button (DayNightController): by day it starts the night, by
--- night it calls Day -- which comes once the wave on the field is wiped out --
--- and pressed again it takes that back. Everyone is told who pressed it and
--- what it did, as (userId, name, action): "Night", "Day" or "Cancel" -- or
--- "Skip", for the SkipWave button.
+-- The START NIGHT button (DayNightController): by day it starts the night
+-- before the day's clock runs out; by night there is none -- the night is its
+-- waves, and Day comes after the last (the user, 12-11). Everyone is told who
+-- pressed it and what it did, as (userId, name, action): "Night" -- or
+-- "NightAuto" (userId 0) when the day's clock brought it -- "Skip", for the
+-- SkipWave button (and each wave AUTO-SKIP brings, in the name of whoever put
+-- it on), and "AutoSkipOn" or "AutoSkipOff" for the AUTO-SKIP switch.
 local requestSwitch = ns:Rpc("RequestDayNight")
 local switchPressed = ns:Event("DayNightPressed")
 -- The SkipWave button: the next wave now, on top of what is left of this one
 local requestSkip = ns:Rpc("SkipWave")
+-- The AUTO-SKIP switch, one for the whole server: asked to be on or off, as
+-- (on). What it is now is on the workspace, as AutoSkip (_setAutoSkip).
+local requestAutoSkip = ns:Rpc("SetAutoSkip")
 
 -- Told when the run is over, so clients can show it ending
 local runEnded = ns:Event("RunEnded")
@@ -49,6 +55,12 @@ local playAgainCount = ns:Event("PlayAgainCount")
 local RESPAWN_IMMUNITY = 5
 -- Seconds a rebuilt tank takes no damage
 local REBUILD_TANK_IMMUNITY = 10
+-- How often AUTO-SKIP, while it is on, tries for the next wave, in seconds
+local AUTO_SKIP_TICK = 0.25
+-- How long a day lasts before the night comes by itself, in seconds
+-- (DayNightConfig), and how often the day's clock looks at the time
+local DAY_LENGTH = math.max(1, DayNightConfig.dayLength or 180)
+local DAY_CLOCK_TICK = 0.25
 
 
 -- The starting area, inside the base
@@ -57,9 +69,13 @@ local StartModel = workspace:WaitForChild("Base"):WaitForChild("StartModel")
 local GameplayService = {
 	_dayNight = nil,
 	_ended = false,
-	-- Day has been called for: it comes once the wave on the field is wiped
-	-- out, and no other wave follows it
-	_dayRequested = false,
+	-- The day's clock (_startDayClock): the running one's token
+	_dayClock = 0,
+	-- AUTO-SKIP is on, for everyone (_setAutoSkip); the loop that skips, the
+	-- running one's token; and in _autoSkipBy, who put it on last, as
+	-- { userId, name }, named for each wave it brings
+	_autoSkip = false,
+	_autoSkipToken = 0,
 
 	-- Players already on their way out, so nothing tries to send them twice.
 	-- Weak-keyed: a player who leaves takes their entry with them.
@@ -197,6 +213,7 @@ function GameplayService:EndRun()
 	if self._dayNight then
 		self._dayNight:stop()
 	end
+	self:_stopDayClock()
 
 	runEnded:FireAll()
 	for _, player in Players:GetPlayers() do
@@ -440,7 +457,9 @@ function GameplayService:Rebuild(buyer: Player)
 		if state == "Night" then
 			dayNight:switchTo("Day")
 		elseif state == "Day" then
+			-- And the day's clock over again, a full day to get ready in
 			TrainService:StartTrains()
+			self:_startDayClock()
 		end
 	end
 
@@ -450,50 +469,59 @@ function GameplayService:Rebuild(buyer: Player)
 end
 
 --[=[
-	Whether Day has been called for. Told to the waves -- the one on the field
-	is the night's last -- and to the clients, as the DayRequested attribute.
+	The day's clock (the user, 12-11: "once every 3 minutes the night to come
+	automatically"): DAY_LENGTH seconds from now the night comes by itself,
+	the time it comes at on the workspace as NightAt (the server's time, for
+	the top bar's countdown: DayNightController). Started as each day settles
+	in, and again after a Rebuild by day; stopped as the night comes, by the
+	button or by the clock, and when the run is lost. While the run is lost it
+	holds, rather than bring a night nobody can fight.
 ]=]
-function GameplayService:_setDayRequested(requested: boolean)
-	self._dayRequested = requested
-	NPCService:SetFinalWave(requested)
-	workspace:SetAttribute("DayRequested", if requested then true else nil)
+function GameplayService:_startDayClock()
+	self._dayClock += 1
+	local token = self._dayClock
+	local nightAt = workspace:GetServerTimeNow() + DAY_LENGTH
+	workspace:SetAttribute("NightAt", nightAt)
+	task.spawn(function()
+		while self._dayClock == token do
+			local dayNight = self._dayNight
+			if
+				dayNight
+				and not self._ended
+				and dayNight:getState() == "Day"
+				and workspace:GetServerTimeNow() >= nightAt
+				and dayNight:switchTo("Night")
+			then
+				switchPressed:FireAll(0, "", "NightAuto")
+				return
+			end
+			task.wait(DAY_CLOCK_TICK)
+		end
+	end)
+end
+
+function GameplayService:_stopDayClock()
+	self._dayClock += 1
+	workspace:SetAttribute("NightAt", nil)
 end
 
 --[=[
-	The Day/Night button, pressed by `player`. By day the night starts, at
-	once. By night it calls Day, which comes as soon as the wave on the field
-	is wiped out -- straight away when the night is between waves -- and
-	pressed again before then, takes that back.
+	The START NIGHT button, pressed by `player`: by day the night starts, at
+	once, before the day's clock runs out. By night there is nothing to press:
+	the night is its waves, and Day comes after the last (the user, 12-11).
 
-	Refused while the sky is still fading from one to the other, once the run
-	is lost, and from a dead player.
+	Refused by night, while the sky is still fading from one to the other,
+	once the run is lost, and from a dead player.
 ]=]
 function GameplayService:RequestSwitch(player: Player): boolean
 	local dayNight = self._dayNight
 	if not dayNight or self._ended or isDead(player) then
 		return false
 	end
-
-	local state = dayNight:getState()
-	if state == "Day" then
-		if not dayNight:switchTo("Night") then
-			return false
-		end
-		switchPressed:FireAll(player.UserId, player.DisplayName, "Night")
-		return true
-	end
-
-	if state ~= "Night" then
+	if dayNight:getState() ~= "Day" or not dayNight:switchTo("Night") then
 		return false
 	end
-
-	self:_setDayRequested(not self._dayRequested)
-	switchPressed:FireAll(player.UserId, player.DisplayName, if self._dayRequested then "Day" else "Cancel")
-
-	-- Nothing left on the field to wait for
-	if self._dayRequested and NPCService:IsBetweenWaves() then
-		dayNight:switchTo("Day")
-	end
+	switchPressed:FireAll(player.UserId, player.DisplayName, "Night")
 	return true
 end
 
@@ -511,6 +539,76 @@ function GameplayService:SkipWave(player: Player): boolean
 		return false
 	end
 	switchPressed:FireAll(player.UserId, player.DisplayName, "Skip")
+	return true
+end
+
+--[=[
+	AUTO-SKIP on or off, one switch for the whole server (the user, 12-07:
+	"replicate the state of the auto skip button to all clients, they all see
+	the same thing"): kept on the workspace as AutoSkip, which every player's
+	switch shows (DayNightController). While it is on, the next wave is
+	brought here, by the server (_autoSkipNow) -- no longer by each player's
+	client pressing SKIP WAVE for them, as it was while every player had a
+	switch of their own. `by` is who flipped it.
+]=]
+function GameplayService:_setAutoSkip(on: boolean, by: Player?)
+	if on and by then
+		self._autoSkipBy = { userId = by.UserId, name = by.DisplayName }
+	end
+	self._autoSkip = on
+	self._autoSkipToken += 1
+	workspace:SetAttribute("AutoSkip", if on then true else nil)
+	if not on then
+		return
+	end
+	local token = self._autoSkipToken
+	task.spawn(function()
+		while self._autoSkip and self._autoSkipToken == token do
+			self:_autoSkipNow()
+			task.wait(AUTO_SKIP_TICK)
+		end
+	end)
+end
+
+--[=[
+	AUTO-SKIP's try for the next wave: had whenever SKIP WAVE would have it --
+	by night, not on its last wave, the wave all out and its cooldown up, not
+	too many alive, the boss not in the way (NPCService:SkipWave) -- and only
+	while someone is on their feet, as the button wants a living player to
+	press it. Everyone is told, in the name of whoever put AUTO-SKIP on.
+]=]
+function GameplayService:_autoSkipNow()
+	local dayNight = self._dayNight
+	if not dayNight or self._ended or dayNight:getState() ~= "Night" then
+		return
+	end
+	if self:_nobodyAlive() then
+		return
+	end
+	if not NPCService:SkipWave() then
+		return
+	end
+	local by = self._autoSkipBy
+	if by then
+		switchPressed:FireAll(by.userId, by.name, "Skip")
+	end
+end
+
+--[=[
+	The AUTO-SKIP switch, flipped by `player` to `on`, for everyone. Refused
+	before the game is under way, once the run is lost, and from a dead
+	player, as the other buttons are.
+]=]
+function GameplayService:SetAutoSkip(player: Player, on: boolean): boolean
+	local dayNight = self._dayNight
+	if not dayNight or self._ended or isDead(player) then
+		return false
+	end
+	if on == self._autoSkip then
+		return true
+	end
+	self:_setAutoSkip(on, player)
+	switchPressed:FireAll(player.UserId, player.DisplayName, if on then "AutoSkipOn" else "AutoSkipOff")
 	return true
 end
 
@@ -545,11 +643,20 @@ function GameplayService:StartGameplay()
 
 	self._dayNight:onChange(function(state, nextState)
 		-- On the workspace as well as told, for a player joining later: a day
-		-- lasts as long as the players want it to, and with no event in all
-		-- that time they would have nothing to go on. Where a fade is heading
-		-- first, so whatever reacts to the state finds it already written.
+		-- lasts minutes, and with no event in all that time they would have
+		-- nothing to go on. Where a fade is heading first, so whatever reacts
+		-- to the state finds it already written. The day's clock (NightAt)
+		-- written before the day it belongs to, for the same reason, and taken
+		-- away only once the state has moved on, so the day's bar is never told
+		-- it has no clock while it is still day.
+		if state == "Day" then
+			self:_startDayClock()
+		end
 		workspace:SetAttribute("DayNightNext", if state == "Transitioning" then nextState else nil)
 		workspace:SetAttribute("DayNight", state)
+		if state ~= "Day" then
+			self:_stopDayClock()
+		end
 
 		if state == "Transitioning" then
 			-- The lighting fade is starting; tell clients so their UI can
@@ -566,8 +673,6 @@ function GameplayService:StartGameplay()
 
 		stateChanged:FireAll(state)
 		if state == "Day" then
-			-- Day came; the next night starts uncalled
-			self:_setDayRequested(false)
 			TrainService:StartTrains()
 			NPCService:StopNight()
 			-- Whoever fell in the night comes back, as long as someone held on
@@ -580,10 +685,12 @@ function GameplayService:StartGameplay()
 
 	self._dayNight:start()
 
-	-- A wave wiped out with Day called for: the night is over. Checked against
-	-- the state, so a late signal cannot start a fade from anywhere else.
-	NPCService.WaveCleared:Connect(function()
-		if self._dayRequested and self._dayNight and self._dayNight:getState() == "Night" then
+	-- The night's last wave wiped out: the night is over, and Day comes by
+	-- itself (the user, 12-11: "after the last one day should come
+	-- automatically"). Checked against the state, so a late signal cannot
+	-- start a fade from anywhere else.
+	NPCService.WaveCleared:Connect(function(wave)
+		if NPCService:IsLastWave(wave) and self._dayNight and self._dayNight:getState() == "Night" then
 			self._dayNight:switchTo("Day")
 		end
 	end)
@@ -673,6 +780,15 @@ function GameplayService:onStart()
 			return false
 		end
 		return self:SkipWave(player)
+	end)
+
+	-- The AUTO-SKIP switch, for everyone
+	requestAutoSkip:OnRequest(function(user, on)
+		local player = toPlayer(user)
+		if not player or type(on) ~= "boolean" then
+			return false
+		end
+		return self:SetAutoSkip(player, on)
 	end)
 
 	-- The respawn screen's Lobby button

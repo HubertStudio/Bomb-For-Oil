@@ -211,9 +211,12 @@ function NetworkSync:OnNPCSpawned(
 	position: Vector3,
 	fireRate: number,
 	maxHealth: number?,
-	spawnYaw: number?
+	spawnYaw: number?,
+	-- How many times bigger to draw it (mini bosses, bosses); nil for normal.
+	-- Only sent with the spawn: a late joiner's initial sync draws it normal size.
+	scale: number?
 )
-	self._remotes.SpawnNPC:FireAllClients(networkId, npcType, renderIndex, position, fireRate, maxHealth, spawnYaw)
+	self._remotes.SpawnNPC:FireAllClients(networkId, npcType, renderIndex, position, fireRate, maxHealth, spawnYaw, scale)
 end
 
 function NetworkSync:OnNPCRemoved(networkId: number)

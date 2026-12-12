@@ -629,7 +629,21 @@ function Store._setup(net: any, Data: any, Chrono: any)
 		end
 	end)
 
-	MarketplaceService.ProcessReceipt = processReceipt
+	-- RoLearn analytics: wrap the handler so granted dev-product purchases are reported.
+	-- The wrapper returns our decision unchanged. If RoLearn is missing or fails, keep the plain handler.
+	local handler = processReceipt
+	local rolearnModule = game:GetService("ReplicatedStorage"):FindFirstChild("RoLearn")
+	if rolearnModule then
+		local ok, wrapped = pcall(function()
+			return require(rolearnModule).wrapReceipt(processReceipt)
+		end)
+		if ok and type(wrapped) == "function" then
+			handler = wrapped
+		else
+			warn("Aether.Store: RoLearn receipt tracking off: " .. tostring(wrapped))
+		end
+	end
+	MarketplaceService.ProcessReceipt = handler
 end
 
 return Store

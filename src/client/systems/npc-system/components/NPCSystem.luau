@@ -192,9 +192,14 @@ function NPCSystem:_CreateNPC(
 	newPosition: Vector3,
 	fireRate: number?,
 	maxHealth: number?,
-	spawnYaw: number?
+	spawnYaw: number?,
+	scale: number?
 )
 	local entity = {
+		-- How many times bigger than its rig to draw it: mini bosses and bosses
+		-- (server NPCService, 12-06). Nil draws it at the rig's own size.
+		scale = scale,
+
 		targetPosition = newPosition,
 		prevPosition = newPosition,
 		interpStart = os.clock(),
@@ -315,6 +320,13 @@ function NPCSystem:_BuildModel(item)
 		-- belongs to an NPC. Cheaper and less brittle than checking the model's
 		-- parent folder.
 		CollectionService:AddTag(renderInstance, NPC_TAG)
+
+		-- Bigger before the renderer measures it, so its ground offset, joints
+		-- and hit boxes all come out at the new size
+		local scale = entity.scale
+		if type(scale) == "number" and scale > 0 and math.abs(scale - 1) > 1e-3 then
+			renderInstance:ScaleTo(renderInstance:GetScale() * scale)
+		end
 		local clonedAt = if PROFILING then os.clock() else 0
 
 		local renderController = RendererClass.new(renderInstance)
@@ -361,9 +373,10 @@ function NPCSystem:_InitializeRemotes()
 			newPosition: Vector3,
 			fireRate: number?,
 			maxHealth: number?,
-			spawnYaw: number?
+			spawnYaw: number?,
+			scale: number?
 		)
-			self:_CreateNPC(hashId, npcType, renderIndex, newPosition, fireRate, maxHealth, spawnYaw)
+			self:_CreateNPC(hashId, npcType, renderIndex, newPosition, fireRate, maxHealth, spawnYaw, scale)
 			-- Spawned now, not one already out there that a late joiner is told about
 			zombieSounds.spawned(self.entities[hashId])
 		end

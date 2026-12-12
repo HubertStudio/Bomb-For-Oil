@@ -56,6 +56,7 @@ local UiBuild = shared("UiBuild")
 local UiDraw = shared("UiDraw")
 local UiPixelScale = shared("UiPixelScale")
 local totemBoost = shared("totemBoost")
+local barracksBoost = shared("barracksBoost")
 
 local C = UiDraw.Colors
 
@@ -74,6 +75,10 @@ local WELL_W, WELL_H, WELL_ARROW_GAP, WELL_ARROW = 112, 30, 28, 14
 local BEFORE_SIZE, AFTER_SIZE = 20, 22
 -- Under the last row, to the card's foot
 local BOTTOM = 14
+-- A defence's barracks boost in this round (info.boost): its strip under the
+-- rows -- the booster's headshot and what it gives (barracksBoost.strip) --
+-- this far below the last row
+local BOOST_GAP = 8
 -- A video (info.video): a well this big (16:9) on the card's left, from the
 -- rows' top, the rows moved over to its right; its picture inset this far
 -- inside the well's edge
@@ -162,18 +167,25 @@ local function allOneValue(info): boolean
 	return true
 end
 
+-- How much taller its boost's strip makes it (info.boost), if it has one
+local function boostHeight(info): number
+	return if info.boost then BOOST_GAP + barracksBoost.STRIP_H else 0
+end
+
 -- For `info`: how wide the card is, where across its rows start, how tall
--- it is, and how wide its rows are -- wider by its video and the pad before
--- it, if it has one, its rows then compacted if each has one value
+-- it is (its boost's strip too), and how wide its rows are -- wider by its
+-- video and the pad before it, if it has one, its rows then compacted if
+-- each has one value
 local function layoutFor(info): (number, number, number, number)
 	local rows = #info.rows
+	local tall = heightFor(rows) + boostHeight(info)
 	if not info.video then
-		return W, 0, heightFor(rows), W
+		return W, 0, tall, W
 	end
 	local rowsW = if allOneValue(info) then COMPACT_VALUE_X + WELL_W + PAD else W
 	return PAD + VIDEO_W + rowsW,
 		PAD + VIDEO_W,
-		math.max(heightFor(rows), ROWS_TOP + VIDEO_H + BOTTOM),
+		math.max(tall, ROWS_TOP + VIDEO_H + BOTTOM),
 		rowsW
 end
 
@@ -646,6 +658,13 @@ function upgradeDetailCard:_draw()
 			})
 		end
 		y += ROW_H + ROW_GAP
+	end
+
+	-- Whose barracks boost the defence gets in this round, under the rows:
+	-- their headshot, and what it gives (barracksBoost)
+	if info.boost then
+		local stripY = y - ROW_GAP + BOOST_GAP
+		barracksBoost.strip(board, rect(rowsX + PAD, stripY, rowsW - PAD * 2, barracksBoost.STRIP_H), info.boost, 6)
 	end
 end
 

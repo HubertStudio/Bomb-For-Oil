@@ -650,6 +650,12 @@ function StackerController:_build(stacker: Model)
 		prompt:SetAttribute("UsableWithBarrel", true)
 		-- Looked at and away from with a whoosh (PromptHighlightController)
 		prompt:SetAttribute("ProximitySounds", true)
+		-- Pressed by the click itself, no hold, as the tank's Fill Barrel and
+		-- the train's Sell are (PromptHighlightController's PressOnClick; the
+		-- user, 12-08: "make stack barrel pressing mechanic the same way as for
+		-- sell or fill barrel (1 click to interact, and hold if you have an
+		-- item equiped)"): a tool in hand keeps the hold, and is put away first
+		prompt:SetAttribute("PressOnClick", true)
 		-- Looked at anywhere on it, whichever of its parts the look ray meets
 		-- (PromptHighlightController's HitTarget)
 		local hitTarget = Instance.new("ObjectValue")

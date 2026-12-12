@@ -42,12 +42,26 @@
 	  top left        the wallet in words alone, a line each under the top
 	                  bar's buttons: money, the oil in the tank, bones; the
 	                  two little squares side by side under them
-	  top centre      the day's button alone, level with the top bar's buttons,
-	                  and every other button in a row under it, bigger than
-	                  the day's (the user, 11-23), in the column's order
-	  top right       the world in words alone: the title big, level with the
-	                  top bar's buttons, what is left and the bar under it; the
-	                  informator under that
+	  top centre      on the top bar's row, the world on a plate of its own,
+	                  the tile's narrower twin, as tall as the bar's buttons
+	                  (the user, 12-11: "for mobile put this also in the
+	                  middle", "upwards", "make the night in frame smaller so
+	                  it fits the up row"), and the night's buttons beside it
+	                  at its right -- under it where the row has no room for
+	                  both (the user, 12-11: "change also the start night
+	                  button position", "think about the other buttons layout
+	                  for mobile"): START NIGHT by day, SKIP WAVE at night in
+	                  its place, and AUTO-SKIP under them; the plate and
+	                  those together in the middle of the bar's free room
+	                  (the user, 12-11: "bring the other things closer to
+	                  the middle"), the game's Settings gear at its right end
+	                  (SettingsController, GameHud.onLayout); the informator
+	                  -- a zombie's card as it is shot -- under the plate
+	  top right       the X key's actions (BACK TO BASE, DROP BARREL, DROP /
+	                  SELL), in a column as a computer's, just under the top
+	                  bar -- under the night's buttons, should those reach over
+	                  it -- bigger than the day's (the user, 11-23), and clear
+	                  of the gun's touch buttons under them
 	  bottom left     health, the heart on its bar, and armour's bar under it,
 	                  on the bottom line -- clear of where Roblox's thumbstick
 	                  rests, and drawn under it (a screen of its own) -- the
@@ -141,6 +155,20 @@ local function relayout()
 	for _, callback in layoutWatchers do
 		task.spawn(callback)
 	end
+end
+
+--[=[
+	`callback(touch)` now, and again whenever the HUD is laid out again (the
+	input changed, or the top bar moved): touch, whether it is a touch
+	screen's layout (isTouchOnly). For what stands on the top bar beside the
+	HUD: SettingsController's gear, at the bar's right end on a touch screen,
+	out of the plate's way (the user, 12-11: "the setting button move it to
+	the right top corner").
+]=]
+function GameHud.onLayout(callback: (boolean) -> ())
+	onLayout(function()
+		callback(isTouchOnly())
+	end)
 end
 
 -- On a touch screen, how far in from the sides the HUD stands: this share of
@@ -316,16 +344,17 @@ end
 
 -- On a touch screen the column is drawn this much smaller, as the mock has its
 -- buttons (11-14: START NIGHT 176 design pixels across), the day's button's
--- words a size up so they read as big as a computer's; and the buttons in the
--- row under it -- SKIP WAVE, the X key's actions, BACK TO BASE -- bigger than
--- the day's, wider, taller and their words bigger (the user, 11-23: "back to
--- base button and all in the same row buttons on mobile should be bigger than
--- start night/day button"; till then two thirds of its width, as the mock
--- had them). AUTO-SKIP, on a line of its own under them, keeps its old width.
+-- words a size up so they read as big as a computer's; and the buttons under
+-- it -- SKIP WAVE, the X key's actions, BACK TO BASE -- bigger than the day's,
+-- wider, taller and their words bigger (the user, 11-23: "back to base button
+-- and all in the same row buttons on mobile should be bigger than start
+-- night/day button"; till then two thirds of its width, as the mock had them).
+-- (AUTO-SKIP, under the night's buttons since 12-11, as wide as they are.)
 local TOUCH_COLUMN_SCALE = 0.88
-local TOUCH_MAIN_TEXT = 16
-local TOUCH_BUTTON_W, TOUCH_BUTTON_H, TOUCH_BUTTON_TEXT = 220, 62, 17
-local TOUCH_SWITCH_W = 140
+local TOUCH_MAIN_TEXT = 20
+local TOUCH_BUTTON_W, TOUCH_BUTTON_H, TOUCH_BUTTON_TEXT = 220, 62, 20
+-- A touch screen's AUTO-SKIP this far under the night's button over it
+local DAY_SWITCH_GAP = 6
 
 --[=[
 	A button of the column drawn `width` design pixels across, its words at
@@ -361,16 +390,27 @@ end
 local WORLD_TOP = 0.008
 local WORLD_TILE_Y, WORLD_TILE_W, WORLD_TILE_H = 8, 460, 76
 
--- On a touch screen the world is words alone at the top right, right-aligned
--- (the user's mock, 11-14), in design pixels: the title (WAVE 1, in the
--- tile's Merriweather, bigger), its middle level with the top bar's buttons;
--- what is left under it; and a slim bar under that
-local TOUCH_WORLD_W = 260
-local TOUCH_TITLE_H, TOUCH_TITLE_SIZE = 40, 32
-local TOUCH_STATUS_H, TOUCH_STATUS_SIZE = 20, 15
-local TOUCH_WORLD_BAR_W, TOUCH_WORLD_BAR_H = 200, 12
-local TOUCH_WORLD_BAR_Y = TOUCH_TITLE_H + TOUCH_STATUS_H + 4
-local TOUCH_WORLD_H = TOUCH_WORLD_BAR_Y + TOUCH_WORLD_BAR_H
+-- The night's milestones on the tile's bar (world.setMilestones): their size,
+-- and their numbers', in design pixels
+local NODE, NODE_TEXT = 26, 13
+
+-- On a touch screen the world is a plate of its own: the tile's narrower twin,
+-- TOUCH_TILE_W design pixels across and as tall, on Roblox's top bar's row in
+-- the middle of the screen (the user, 12-11: "for mobile put this also in the
+-- middle, make it more visible" -- "upwards", "make the night in frame smaller
+-- so it fits the up row", "Night In if possible should be centered in the
+-- middle"): drawn as tall as the bar's own buttons (the bar less
+-- TOUCH_ROW_MARGIN pixels at its top and its bottom), its middle on theirs,
+-- moved over only as far as the buttons at either end of the bar need,
+-- TOUCH_ROW_GAP pixels clear of them. No room on the row (Roblox's menu opened
+-- along the bar): just under the bar, TOUCH_TILE_GAP down. Its milestones and
+-- status a size up, as it is drawn small. (Till then the world's words alone,
+-- at the top right: the user's mock, 11-14.)
+local TOUCH_TILE_W = 360
+local TOUCH_ROW_MARGIN = 7
+local TOUCH_ROW_GAP = 8
+local TOUCH_TILE_GAP = 6
+local TOUCH_NODE, TOUCH_NODE_TEXT = 32, 17
 
 -- The buttons' column at the top right (the user's mock, 11-12): this many
 -- pixels in from the right edge (as the player card is: AMMO_MARGIN), the
@@ -391,77 +431,236 @@ local SWITCH_ON = Color3.fromRGB(63, 168, 46)
 -- The countdown under the switch while it is on (setCountdown): its height,
 -- the gap over it, and the size of its words
 local COUNTDOWN_H, COUNTDOWN_GAP, COUNTDOWN_TEXT = 18, 3, 14
+-- AUTO-SKIP's words and its chip's; on a touch screen, by the plate, a size up
+-- -- the countdown's too -- to read at a phone's scale (the user, 12-11)
+local SWITCH_TEXT = 13
+local TOUCH_SWITCH_TEXT, TOUCH_CHIP_TEXT, TOUCH_COUNTDOWN_TEXT = 17, 15, 17
 
 local function buildWorld(gui: ScreenGui)
-	-- The tile alone: the title (WAVE 3), what is left (9 zombies left), the bar
+	-- The tile: the title (WAVE 3), what is left (9 zombies left), the bar
 	-- under them. No sun or moon on it, as the mock has it: the day's button
 	-- carries them.
 	local design = Vector2.new(WORLD_TILE_W, WORLD_TILE_Y + WORLD_TILE_H)
 	local cluster = UiBuild.cluster(gui, "World", design, Vector2.new(0.5, 0), UDim2.fromScale(0.5, WORLD_TOP))
 	cluster.Visible = false
 
-	local tile = UiBuild.slice(cluster, { x = 0, y = WORLD_TILE_Y, w = WORLD_TILE_W, h = WORLD_TILE_H }, "frame_rivet")
-	tile.Name = "Tile"
-	tile.ZIndex = 2
-
-	local title = UiBuild.text(tile, { x = 24, y = 8, w = 200, h = 34 }, {
-		text = "DAY",
-		size = 27,
-		font = F.Title,
-		color = C.Title,
-		align = "left",
-		name = "Title",
-		z = 4,
-	})
-	local status = UiBuild.text(tile, { x = 210, y = 9, w = 226, h = 32 }, {
-		text = "",
-		size = 18,
-		color = C.Body,
-		align = "right",
-		outline = 1.5,
-		name = "Status",
-		z = 4,
-	})
-	local bar = UiBuild.bar(tile, { x = 24, y = 44, w = 412, h = 20 }, { colors = BAR.Day, name = "Progress" })
-	bar.ZIndex = 3
-	local setBar = UiKit.bindBar(bar)
-
-	-- On a touch screen the same in words alone, at the top right (placeTouch)
+	-- A touch screen's the same on a narrower plate, drawn bigger, in the middle
+	-- under the top bar (placeTouch)
 	local touchBlock = UiBuild.cluster(
 		gui,
 		"WorldTouch",
-		Vector2.new(TOUCH_WORLD_W, TOUCH_WORLD_H),
-		Vector2.new(1, 0),
-		UDim2.fromScale(1 - TOUCH_EDGE, WORLD_TOP)
+		Vector2.new(TOUCH_TILE_W, WORLD_TILE_H),
+		Vector2.new(0.5, 0),
+		UDim2.fromScale(0.5, WORLD_TOP)
 	)
 	touchBlock.Visible = false
-	local touchTitle = UiBuild.text(touchBlock, { x = 0, y = 0, w = TOUCH_WORLD_W, h = TOUCH_TITLE_H }, {
-		text = "DAY",
-		size = TOUCH_TITLE_SIZE,
-		font = F.Title,
-		color = C.Title,
-		align = "right",
-		outline = 2.5,
-		name = "Title",
-		z = 4,
-	})
-	local touchStatus = UiBuild.text(touchBlock, { x = 0, y = TOUCH_TITLE_H, w = TOUCH_WORLD_W, h = TOUCH_STATUS_H }, {
-		text = "",
-		size = TOUCH_STATUS_SIZE,
-		color = C.Body,
-		align = "right",
-		outline = 1.5,
-		name = "Status",
-		z = 4,
-	})
-	local touchBar = UiBuild.bar(touchBlock, {
-		x = TOUCH_WORLD_W - TOUCH_WORLD_BAR_W,
-		y = TOUCH_WORLD_BAR_Y,
-		w = TOUCH_WORLD_BAR_W,
-		h = TOUCH_WORLD_BAR_H,
-	}, { colors = BAR.Day, name = "Progress" })
-	touchBar.ZIndex = 3
-	local setTouchBar = UiKit.bindBar(touchBar)
+
+	-- The bar's top and height on a plate, design pixels
+	local BAR_Y, BAR_H = 44, 20
+
+	--[=[
+		The night's waves as milestones along the bar (world.setMilestones; the
+		user, 12-11: "each night is 5 waves. and the top ui should show it as
+		milestone for each wave"): a node at the end of each wave's stretch --
+		ticked in gold once that wave is behind, ringed in gold while it is the
+		one on the field, the number of each still to come in it, a skull on a
+		boss's -- and the last the sun, Day coming after it. While they show the
+		bar is a little shorter, its end at the last node's middle, so the node
+		stays inside the plate.
+	]=]
+	local NODE_DARK = ColorSequence.new(Color3.fromRGB(58, 44, 34), Color3.fromRGB(34, 25, 19))
+	local NODE_GOLD = ColorSequence.new(BAR.Gold[1], BAR.Gold[2])
+	local NODE_BREATH = TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true)
+
+	--[=[
+		One plate -- the computer's tile, or a touch screen's -- `width` design
+		pixels across and as tall as the tile, its top `top` down `parent`; its
+		milestones `node` across, their numbers `numberSize`. On it the title
+		(DAY, NIGHT 2) and the status at the right, the bar under them; and the
+		clock in their place by day (world.setTimer): the cutscene place's fight
+		timer, here counting the day down to the night (the user, 12-11: "on the
+		UI that shows you the day, i want you to grab it from the cutscene place
+		(the seconds one, the survive 60 seconds one) and use it here") -- an
+		hourglass, what it counts down to (NIGHT IN), and the time left big at
+		the right, in gold, red at the end, a beat each second. The time is held
+		at its right middle, so its beat grows from there.
+	]=]
+	local function buildPlate(parent: Frame, width: number, top: number, node: number, numberSize: number)
+		local pad = if width >= WORLD_TILE_W then 24 else 20
+		local inner = width - 2 * pad
+		local tile = UiBuild.slice(parent, { x = 0, y = top, w = width, h = WORLD_TILE_H }, "frame_rivet")
+		tile.Name = "Tile"
+		tile.ZIndex = 2
+
+		local titleW = math.floor(inner / 2)
+		local statusW = math.floor(inner * 0.55)
+		local title = UiBuild.text(tile, { x = pad, y = 8, w = titleW, h = 34 }, {
+			text = "DAY",
+			size = 27,
+			font = F.Title,
+			color = C.Title,
+			align = "left",
+			name = "Title",
+			z = 4,
+		})
+		local status = UiBuild.text(tile, { x = width - pad - statusW, y = 9, w = statusW, h = 32 }, {
+			text = "",
+			size = if width >= WORLD_TILE_W then 18 else 20,
+			color = C.Body,
+			align = "right",
+			outline = 1.5,
+			name = "Status",
+			z = 4,
+		})
+		local bar = UiBuild.bar(tile, { x = pad, y = BAR_Y, w = inner, h = BAR_H }, { colors = BAR.Day, name = "Progress" })
+		bar.ZIndex = 3
+
+		local glass = UiBuild.glyph(tile, { x = pad - 6, y = 5, w = 38, h = 40 }, "g_hourglass", C.Gold)
+		glass.Name = "TimerGlass"
+		glass.ZIndex = 4
+		glass.Visible = false
+		local heading = UiBuild.text(tile, { x = pad + 36, y = 8, w = titleW, h = 34 }, {
+			text = "NIGHT IN",
+			size = 27,
+			font = F.Title,
+			color = C.Title,
+			align = "left",
+			name = "TimerTitle",
+			z = 4,
+		})
+		heading.Visible = false
+		local clock = UiBuild.text(tile, { x = width - pad, y = 22, w = math.floor(inner * 0.39), h = 46, ax = 1, ay = 0.5 }, {
+			text = "3:00",
+			size = 44,
+			font = F.Title,
+			color = C.Gold,
+			align = "right",
+			outline = 2.5,
+			name = "TimerClock",
+			z = 5,
+		})
+		clock.Visible = false
+		local beat = Instance.new("UIScale")
+		beat.Parent = clock
+
+		local nightW = inner - node / 2
+		local milestones = UiBuild.box(tile, { x = pad, y = BAR_Y, w = nightW, h = BAR_H }, "Milestones")
+		milestones.ZIndex = 5
+		milestones.Visible = false
+
+		return {
+			Tile = tile,
+			Title = title,
+			Status = status,
+			Bar = bar,
+			SetBar = UiKit.bindBar(bar),
+			Glass = glass,
+			Heading = heading,
+			Clock = clock,
+			Beat = beat,
+			Milestones = milestones,
+			Width = width,
+			BarW = inner,
+			NightW = nightW,
+			NodeSize = node,
+			NumberSize = numberSize,
+			Nodes = {},
+		}
+	end
+
+	local plates = {
+		buildPlate(cluster, WORLD_TILE_W, WORLD_TILE_Y, NODE, NODE_TEXT),
+		buildPlate(touchBlock, TOUCH_TILE_W, 0, TOUCH_NODE, TOUCH_NODE_TEXT),
+	}
+	local tile = plates[1].Tile
+
+	-- One node of a plate's: a disc and its ring, the wave's number, the tick
+	-- for once it is behind, the skull for a boss's, and on the last the sun.
+	-- Sized as a share of the night's bar, so it grows about its middle.
+	local function makeNode(plate, x: number, last: boolean)
+		local size = plate.NodeSize
+		local disc = UiBuild.box(plate.Milestones, { x = x, y = BAR_H / 2, w = size, h = size, ax = 0.5, ay = 0.5 }, "Node")
+		disc.BackgroundTransparency = 0
+		disc.BackgroundColor3 = Color3.new(1, 1, 1)
+		disc.ZIndex = 6
+		UiBuild.corner(disc)
+		local gradient = Instance.new("UIGradient")
+		gradient.Rotation = 90
+		gradient.Color = NODE_DARK
+		gradient.Parent = disc
+		local ring = UiBuild.stroke(disc, 2, C.Muted, 0.4)
+		ring.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		local node = {
+			Frame = disc,
+			Gradient = gradient,
+			Ring = ring,
+			Size = size,
+			Across = plate.NightW,
+			NumberSize = plate.NumberSize,
+		}
+		node.Number = UiBuild.text(disc, { x = 0, y = 0, w = size, h = size }, {
+			text = "",
+			size = plate.NumberSize,
+			font = F.Label,
+			color = C.Muted,
+			outline = 1.5,
+			shadow = false,
+			name = "Number",
+			z = 7,
+		})
+		local mark = { x = size * 0.2, y = size * 0.2, w = size * 0.6, h = size * 0.6 }
+		node.Tick = UiBuild.glyph(disc, mark, "g_check", C.Dark)
+		node.Tick.ZIndex = 8
+		node.Tick.Visible = false
+		node.Skull = UiBuild.glyph(disc, mark, "g_skull", C.Red)
+		node.Skull.ZIndex = 8
+		node.Skull.Visible = false
+		if last then
+			node.Sun = UiBuild.image(disc, { x = size * 0.1, y = size * 0.1, w = size * 0.8, h = size * 0.8 }, "sun")
+			node.Sun.ZIndex = 8
+		end
+		return node
+	end
+
+	-- A plate's `count` nodes, the last at the end of its night's bar
+	local function buildNodes(plate, count: number)
+		for _, node in plate.Nodes do
+			node.Frame:Destroy()
+		end
+		table.clear(plate.Nodes)
+		for k = 1, count do
+			plate.Nodes[k] = makeNode(plate, plate.NightW * k / count, k == count)
+		end
+	end
+
+	-- A node as it stands: behind (gold, ticked), on the field (ringed in gold, a
+	-- little bigger), or still to come (dark, its number or its skull or sun)
+	local function paintNode(node, k: number, info)
+		local done = k <= info.done
+		local current = not done and k == info.current
+		local boss = info.bosses[k] == true
+		node.Gradient.Color = if done then NODE_GOLD else NODE_DARK
+		node.Ring.Color = if done then C.Ink elseif current then C.Gold else C.Muted
+		node.Ring.Transparency = if done or current then 0 else 0.4
+		local grow = if current then 1.2 else 1
+		node.Frame.Size = UDim2.fromScale(node.Size * grow / node.Across, node.Size * grow / BAR_H)
+		node.Tick.Visible = done
+		node.Skull.Visible = not done and boss
+		if node.Sun then
+			node.Sun.Visible = not done and not boss
+		end
+		local number = info.first + k - 1
+		node.Number.Visible = not done and not boss and not node.Sun
+		UiDraw.setText(node.Number, tostring(number))
+		UiDraw.setColor(node.Number, if current then C.Gold else C.Muted)
+		local label = node.Number:FindFirstChild("Text")
+		-- (three figures a size down, to fit)
+		local size = if number >= 100 then math.floor(node.NumberSize * 10 / 13 + 0.5) else node.NumberSize
+		if label and label:GetAttribute("PxTextSize") ~= size then
+			label:SetAttribute("PxTextSize", size)
+			UiPixelScale.refresh(label)
+		end
+	end
 
 	--[=[
 		Every button, in a column at the top right, top to bottom: the day's
@@ -484,6 +683,16 @@ local function buildWorld(gui: ScreenGui)
 	column.Visible = false
 	local list = UiBuild.box(column, { x = 0, y = WORLD_TILE_Y, w = BUTTON_W, h = columnH - WORLD_TILE_Y }, "List")
 	UiBuild.list(list, Enum.FillDirection.Vertical, COLUMN_GAP, { v = Enum.VerticalAlignment.Top })
+	-- A touch screen's night's buttons stand out of the column, at the right
+	-- edge just under the top bar, its actions in a row at their left
+	-- (arrangeColumn, placeTouch, placeColumn), drawn as the column is: START
+	-- NIGHT by day and SKIP WAVE at night in the one spot, AUTO-SKIP under it
+	local DAY_H = BUTTON_H + DAY_SWITCH_GAP + SWITCH_H
+	local dayCluster = UiBuild.cluster(gui, "DayButton", Vector2.new(BUTTON_W, DAY_H), Vector2.zero, UDim2.fromScale(0.5, WORLD_TOP))
+	dayCluster.Visible = false
+	-- Where its left edge stands, in the HUD's pixels (placeTouch): the
+	-- column's actions end there
+	local dayLeft: number? = nil
 
 	local function makeButton(name: string, order: number, width: number, style: string, text: string, key: string?, art: string?, glyph: string?)
 		local button, press = UiBuild.button(list, { x = 0, y = 0, w = width, h = BUTTON_H }, {
@@ -533,7 +742,7 @@ local function buildWorld(gui: ScreenGui)
 	switch:SetAttribute("PxSliceScale", SWITCH_H / UiAssets.bar_track.Size.Y)
 	local label = UiBuild.text(switch, { x = 14, y = 0, w = 130, h = SWITCH_H }, {
 		text = "AUTO-SKIP",
-		size = 13,
+		size = SWITCH_TEXT,
 		color = C.Body,
 		align = "left",
 		outline = 1.2,
@@ -566,7 +775,7 @@ local function buildWorld(gui: ScreenGui)
 	UiBuild.corner(chip)
 	local word = UiBuild.text(chip, { x = 0, y = 0, w = chipW, h = chipH }, {
 		text = "OFF",
-		size = 13,
+		size = SWITCH_TEXT,
 		color = C.Muted,
 		outline = 1.2,
 		name = "Word",
@@ -616,6 +825,23 @@ local function buildWorld(gui: ScreenGui)
 		chip.Size = UDim2.fromScale(chipW / width, chipH / SWITCH_H)
 		label.Position = UDim2.fromScale(14 / width, 0)
 		label.Size = UDim2.fromScale(math.min(130, width - 16) / width, 1)
+		-- Its words, the chip's and the countdown's: a size up on a touch screen,
+		-- on each one's words and the shadow under them (UiBuild.text's holder
+		-- has no TextSize of its own), as fitAmount does
+		for _, pair in {
+			{ label, if touchLayout then TOUCH_SWITCH_TEXT else SWITCH_TEXT },
+			{ word, if touchLayout then TOUCH_CHIP_TEXT else SWITCH_TEXT },
+			{ countdown, if touchLayout then TOUCH_COUNTDOWN_TEXT else COUNTDOWN_TEXT },
+		} do
+			local holder, size = pair[1], pair[2]
+			local texts = if holder:IsA("TextLabel") then { holder } else holder:GetChildren()
+			for _, text in texts do
+				if text:IsA("TextLabel") and text:GetAttribute("PxTextSize") ~= size then
+					text:SetAttribute("PxTextSize", size)
+					UiPixelScale.refresh(text)
+				end
+			end
+		end
 	end
 
 	local toggled: (() -> ())? = nil
@@ -652,35 +878,147 @@ local function buildWorld(gui: ScreenGui)
 		Main = makeButton("DayNightButton", 1, BUTTON_W, "Red", "START NIGHT", "N", "moon"),
 		Skip = makeButton("SkipWave", 2, BUTTON_W, "Teal", "SKIP WAVE", "K", nil, "g_play"),
 		AutoSkip = autoSkip,
-		-- A touch screen's words, in the tile's place
+		-- A touch screen's plate, in the tile's place, and its night's buttons
 		TouchFrame = touchBlock,
+		TouchDay = dayCluster,
 	}
 
-	-- Each goes to the tile and to the touch screen's words alike
+	-- Each goes to both plates alike
 	function world.setTitle(value: string)
-		UiDraw.setText(title, value)
-		UiDraw.setText(touchTitle, value)
+		for _, plate in plates do
+			UiDraw.setText(plate.Title, value)
+		end
 	end
 	function world.setStatus(value: string, color: Color3?)
-		UiDraw.setText(status, value)
-		UiDraw.setColor(status, color or C.Body)
-		UiDraw.setText(touchStatus, value)
-		UiDraw.setColor(touchStatus, color or C.Body)
+		for _, plate in plates do
+			UiDraw.setText(plate.Status, value)
+			UiDraw.setColor(plate.Status, color or C.Body)
+		end
 	end
 	function world.setProgress(ratio: number, instant: boolean?, seconds: number?)
-		setBar(ratio, instant, seconds)
-		setTouchBar(ratio, instant, seconds)
+		for _, plate in plates do
+			plate.SetBar(ratio, instant, seconds)
+		end
 	end
 	function world.setProgressColors(colors)
-		UiBuild.setBarColors(bar, colors)
-		UiBuild.setBarColors(touchBar, colors)
+		for _, plate in plates do
+			UiBuild.setBarColors(plate.Bar, colors)
+		end
 	end
-	-- Shown once the game is under way: the tile, or a touch screen's words in
+
+	--[=[
+		The plates as a clock, `left` the time ("2:47"), `heading` what it
+		counts down to ("NIGHT IN"): gold, or red with a beat each time it
+		changes while `hurry`. nil: the plates as they were, their title and
+		status set again by whoever sets them next.
+	]=]
+	local timerKey: string? = nil
+	local timerShown: string? = nil
+	function world.setTimer(left: string?, hurry: boolean?, heading: string?)
+		local on = left ~= nil
+		for _, plate in plates do
+			plate.Glass.Visible = on
+			plate.Heading.Visible = on
+			plate.Clock.Visible = on
+			plate.Title.Visible = not on
+			plate.Status.Visible = not on
+		end
+		if not on then
+			timerKey = nil
+			timerShown = nil
+			return
+		end
+		local key = table.concat({ left :: string, tostring(hurry), heading or "" }, "|")
+		if key == timerKey then
+			return
+		end
+		timerKey = key
+		local color = if hurry then C.Red else C.Gold
+		local changed = left ~= timerShown
+		timerShown = left
+		for _, plate in plates do
+			plate.Glass.ImageColor3 = color
+			UiDraw.setColor(plate.Clock, color)
+			UiDraw.setText(plate.Heading, heading or "NIGHT IN")
+			if changed then
+				UiDraw.setText(plate.Clock, left :: string)
+				if hurry then
+					plate.Beat.Scale = 1.22
+					TweenService:Create(plate.Beat, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+						Scale = 1,
+					}):Play()
+				end
+			end
+		end
+	end
+
+	--[=[
+		The night's waves on the bar as milestones (the nodes, above), or nil to
+		put them away and the bar back to its whole length. `info`: first (the
+		first node's wave), count, current (the node of the wave on the field),
+		done (how many nodes are behind), bosses (the nodes that are a boss's:
+		{ [k] = true }). Painted only when one of those changes; the bar's fill
+		is the caller's (world.setProgress).
+	]=]
+	local paintedKey: string? = nil
+	local breaths: { Tween } = {}
+	local function breathe(rings: { UIStroke })
+		for _, tween in breaths do
+			tween:Cancel()
+		end
+		table.clear(breaths)
+		for _, ring in rings do
+			ring.Transparency = 0
+			local tween = TweenService:Create(ring, NODE_BREATH, { Transparency = 0.6 })
+			tween:Play()
+			table.insert(breaths, tween)
+		end
+	end
+	function world.setMilestones(info)
+		local on = info ~= nil
+		for _, plate in plates do
+			plate.Milestones.Visible = on
+			plate.Bar.Size = UDim2.fromScale((if on then plate.NightW else plate.BarW) / plate.Width, BAR_H / WORLD_TILE_H)
+		end
+		if not on then
+			paintedKey = nil
+			breathe({})
+			return
+		end
+		local bossKey = {}
+		for k in info.bosses do
+			table.insert(bossKey, tostring(k))
+		end
+		table.sort(bossKey)
+		local key = ("%d:%d:%d:%d:%s"):format(info.first, info.count, info.current, info.done, table.concat(bossKey, ","))
+		if key == paintedKey then
+			return
+		end
+		paintedKey = key
+		-- The last node's breath stopped before any ring is painted, so none is
+		-- left part way through one
+		breathe({})
+		local rings = {}
+		for _, plate in plates do
+			if #plate.Nodes ~= info.count then
+				buildNodes(plate, info.count)
+			end
+			for k = 1, info.count do
+				paintNode(plate.Nodes[k], k, info)
+				if k == info.current and k > info.done then
+					table.insert(rings, plate.Nodes[k].Ring)
+				end
+			end
+		end
+		breathe(rings)
+	end
+	-- Shown once the game is under way: the tile, or a touch screen's plate in
 	-- its place; and the column, wherever it stands
 	local shown = false
 	local function showWorld()
 		cluster.Visible = shown and not touchLayout
 		touchBlock.Visible = shown and touchLayout
+		dayCluster.Visible = shown and touchLayout
 		column.Visible = shown
 	end
 	function world.show(value: boolean)
@@ -688,14 +1026,8 @@ local function buildWorld(gui: ScreenGui)
 		showWorld()
 	end
 
-	-- Every button under the day's: narrower on a touch screen (fitButton)
-	local narrow: { GuiObject } = { world.Skip.Button }
-	-- On a touch screen AUTO-SKIP stands under the row these make, or in its
-	-- place while none of them shows (placeSwitch, below)
-	local placeSwitch = function() end
-	world.Skip.Button:GetPropertyChangedSignal("Visible"):Connect(function()
-		placeSwitch()
-	end)
+	-- Every action button: wider and taller on a touch screen (fitNarrow)
+	local narrow: { GuiObject } = {}
 	local function fitNarrow(button: GuiObject)
 		-- No key cap on a touch screen, even a tablet with a keyboard on it:
 		-- the row's narrower buttons have no room for one beside the words
@@ -737,9 +1069,6 @@ local function buildWorld(gui: ScreenGui)
 		layoutButton(button, props.text or "")
 		table.insert(narrow, button)
 		fitNarrow(button)
-		button:GetPropertyChangedSignal("Visible"):Connect(function()
-			placeSwitch()
-		end)
 		local handle = { Button = button, Press = press }
 		function handle.setVisible(value: boolean)
 			button.Visible = value
@@ -759,106 +1088,182 @@ local function buildWorld(gui: ScreenGui)
 	end
 
 	--[=[
-		Where the column stands: at the top right, level with the tile -- or on
-		a touch screen in the middle of the top, its first button's middle level
-		with the top bar's buttons (the user's mock, 11-14). And a touch
-		screen's words, at its right edge, the title's middle on that line too.
+		Where the column stands: at the top right, level with the tile. On a
+		touch screen just under the top bar, ending at the night's buttons' left
+		(placeTouch: at the right edge) -- the X key's actions only, in a row
+		(arrangeColumn), so two at once never reach down over the gun's touch
+		buttons on a short phone -- or at the right edge till those are placed.
 	]=]
 	local function placeColumn()
+		column.AnchorPoint = Vector2.new(1, 0)
 		if not touchLayout then
-			column.AnchorPoint = Vector2.new(1, 0)
 			column.Position = UDim2.new(1, -COLUMN_MARGIN, WORLD_TOP, 0)
 			return
 		end
 		local unit = column.AbsoluteSize.X / BUTTON_W
-		local middle = topBar()
-		column.AnchorPoint = Vector2.new(0.5, 0)
-		column.Position = UDim2.new(0.5, 0, 0, math.floor(middle - (WORLD_TILE_Y + BUTTON_H / 2) * unit + 0.5))
+		local _, foot = topBar()
+		local right = if dayLeft then dayLeft - COLUMN_GAP * unit else (1 - TOUCH_EDGE) * gui.AbsoluteSize.X
+		column.Position = UDim2.fromOffset(math.floor(right + 0.5), math.floor(foot + TOUCH_ROW_GAP - WORLD_TILE_Y * unit + 0.5))
 	end
-	local function placeTouch()
-		local unit = touchBlock.AbsoluteSize.X / TOUCH_WORLD_W
-		local middle = topBar()
-		touchBlock.Position = UDim2.new(1 - TOUCH_EDGE, 0, 0, math.floor(middle - TOUCH_TITLE_H / 2 * unit + 0.5))
+
+	-- Where the buttons at the top bar's left end, in the HUD's pixels across:
+	-- Roblox's own (the bar's free room starts after them), and the game's own
+	-- after those (TopbarPlus, in a screen of its own: Settings, the inventory)
+	local topbarIcons: Instance? = nil
+	local function leftButtonsEnd(): number
+		local edge = 0
+		local inset = GuiService.TopbarInset
+		if inset.Max.Y - inset.Min.Y >= 1 then
+			edge = inset.Min.X
+		end
+		local screen = topbarIcons and topbarIcons:FindFirstAncestorOfClass("ScreenGui")
+		if topbarIcons and screen and screen.Enabled then
+			for _, icon in topbarIcons:GetChildren() do
+				if icon:IsA("GuiObject") and icon.Visible and icon.AbsoluteSize.X > 0 then
+					edge = math.max(edge, icon.AbsolutePosition.X + icon.AbsoluteSize.X)
+				end
+			end
+		end
+		return edge - gui.AbsolutePosition.X
 	end
-	--[=[
-		How the column is laid out: on a computer one column, top to bottom; on
-		a touch screen the day's button alone at the top -- START NIGHT, START
-		DAY, CANCEL DAY -- and every other button in one row under it, in the
-		same order (the user, 11-14: "start night and stop night should be
-		there, all the other buttons should arrange in horizontal, not in
-		vertical"), each in the middle of the row's height (the switch is
-		lower than the buttons). The row's own frame is the column's list,
-		moved down a button and turned on its side: its buttons keep their
-		sizes, which are shares of it.
-	]=]
-	local listLayout = list:FindFirstChildOfClass("UIListLayout")
-	local listH = columnH - WORLD_TILE_Y
-	local function arrangeColumn()
-		local main = world.Main.Button
-		local lineAlignment
-		if touchLayout then
-			main.Parent = column
-			main.AnchorPoint = Vector2.new(0.5, 0)
-			main.Position = UDim2.fromScale(0.5, WORLD_TILE_Y / columnH)
-			main.Size = UDim2.fromScale(1, BUTTON_H / columnH)
-			-- AUTO-SKIP out of the row too, onto one of its own (placeSwitch)
-			switch.Parent = column
-			switch.AnchorPoint = Vector2.new(0.5, 0)
-			switch.Size = UDim2.new(switch.Size.X.Scale, 0, SWITCH_H / columnH, 0)
-			list.Position = UDim2.fromScale(0, (WORLD_TILE_Y + BUTTON_H + COLUMN_GAP) / columnH)
-			if listLayout then
-				listLayout.FillDirection = Enum.FillDirection.Horizontal
-				listLayout.Padding = UDim.new(COLUMN_GAP / BUTTON_W, 0)
-			end
-			lineAlignment = Enum.ItemLineAlignment.Center
-		else
-			main.Parent = list
-			main.AnchorPoint = Vector2.zero
-			main.Size = UDim2.fromScale(1, BUTTON_H / listH)
-			switch.Parent = list
-			switch.AnchorPoint = Vector2.zero
-			switch.Size = UDim2.new(switch.Size.X.Scale, 0, SWITCH_H / listH, 0)
-			list.Position = UDim2.fromScale(0, WORLD_TILE_Y / columnH)
-			if listLayout then
-				listLayout.FillDirection = Enum.FillDirection.Vertical
-				listLayout.Padding = UDim.new(COLUMN_GAP / listH, 0)
-			end
-			lineAlignment = Enum.ItemLineAlignment.Automatic
+
+	-- Where the buttons at the top bar's right end start, in the HUD's pixels
+	-- across: the game's own there (TopbarPlus: the Settings gear on a touch
+	-- screen) and the end of the bar's free room (Roblox's own, should it
+	-- have any there); far past the screen's edge while there are none
+	local topbarRight: Instance? = nil
+	local function rightButtonsStart(): number
+		local edge = math.huge
+		local inset = GuiService.TopbarInset
+		if inset.Max.Y - inset.Min.Y >= 1 and inset.Max.X > inset.Min.X then
+			edge = inset.Max.X
 		end
-		-- (a newer layout property: left as it is where Roblox lacks it)
-		if listLayout then
-			pcall(function()
-				listLayout.ItemLineAlignment = lineAlignment
-			end)
+		local screen = topbarRight and topbarRight:FindFirstAncestorOfClass("ScreenGui")
+		if topbarRight and screen and screen.Enabled then
+			for _, icon in topbarRight:GetChildren() do
+				if icon:IsA("GuiObject") and icon.Visible and icon.AbsoluteSize.X > 0 then
+					edge = math.min(edge, icon.AbsolutePosition.X)
+				end
+			end
 		end
-		placeSwitch()
+		return edge - gui.AbsolutePosition.X
 	end
 
 	--[=[
-		On a touch screen AUTO-SKIP stands on a line of its own, the third --
-		under the day's button and the row of the rest -- or the second while
-		none of the rest shows (the user, 11-14: "auto skip button should be
-		the third layer (or second if no second layer button is present)"),
-		in the middle.
+		A touch screen's plate and night's buttons: the plate as tall as the top
+		bar's buttons, its middle on theirs, in the middle of the screen (the
+		user, 12-11: "Night In if possible should be centered in the middle"),
+		moved over only as far as the buttons at either end of the bar need --
+		never over them -- and with no room on the row, just under the bar in
+		the middle. The night's buttons at the right edge, just under the bar
+		(the user, 12-11: "start night, auto skip should be on the rightest
+		side"; till then by the plate on the row, then at the actions' left), so
+		START NIGHT and SKIP WAVE never move under a thumb as an action comes or
+		goes, and the column's actions in a row at their left (placeColumn).
 	]=]
-	placeSwitch = function()
+	local function placeTouch()
 		if not touchLayout then
 			return
 		end
-		local any = false
-		for _, button in narrow do
-			if button.Visible then
-				any = true
-				break
-			end
+		-- Pixels to a design pixel, as a cluster is drawn at its scale 1
+		local columnScale = column:GetAttribute("Scale") or 1
+		local base = column.AbsoluteSize.X / BUTTON_W / columnScale
+		if base <= 0 then
+			return
 		end
-		local second = WORLD_TILE_Y + BUTTON_H + COLUMN_GAP
-		local top = if any then second + TOUCH_BUTTON_H + COLUMN_GAP else second
-		switch.Position = UDim2.fromScale(0.5, top / columnH)
+		local inset = GuiService.TopbarInset
+		local barH = inset.Max.Y - inset.Min.Y
+		if barH < 1 then
+			barH = TOP_BAR_H
+		end
+		local middle, foot = topBar()
+		local plateH = barH - 2 * TOUCH_ROW_MARGIN
+		local scale = plateH / (WORLD_TILE_H * base)
+		if math.abs((touchBlock:GetAttribute("Scale") or 1) - scale) > 1e-3 then
+			UiBuild.setClusterScale(touchBlock, scale)
+		end
+		if math.abs((dayCluster:GetAttribute("Scale") or 1) - columnScale) > 1e-3 then
+			UiBuild.setClusterScale(dayCluster, columnScale)
+		end
+		local unit = base * columnScale
+		local plateW = TOUCH_TILE_W * base * scale
+		local width = gui.AbsoluteSize.X
+		local from = leftButtonsEnd() + TOUCH_ROW_GAP
+		local to = math.min((1 - TOUCH_EDGE) * width, rightButtonsStart() - TOUCH_ROW_GAP)
+		local x, y
+		if to - from >= plateW then
+			x = math.clamp((width - plateW) / 2, from, to - plateW)
+			y = middle - plateH / 2
+		else
+			x = (width - plateW) / 2
+			y = foot + TOUCH_TILE_GAP * base * scale
+		end
+		touchBlock.AnchorPoint = Vector2.zero
+		touchBlock.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + 0.5))
+		local dayX = (1 - TOUCH_EDGE) * width - BUTTON_W * unit
+		local dayY = foot + TOUCH_ROW_GAP
+		dayCluster.AnchorPoint = Vector2.zero
+		dayCluster.Position = UDim2.fromOffset(math.floor(dayX + 0.5), math.floor(dayY + 0.5))
+		dayLeft = dayX
+		placeColumn()
+	end
+
+	--[=[
+		The column is one column, top to bottom, on a computer: the day's
+		button, every other one under it -- SKIP WAVE, the X key's actions --
+		and AUTO-SKIP last, whatever else shows (the user, 11-14: "auto skip
+		button should be the third layer (or second if no second layer button
+		is present)"). On a touch screen the night's buttons -- START NIGHT and
+		SKIP WAVE in the one spot, AUTO-SKIP under them -- stand out of it at the
+		right edge just under the top bar, and the rest, the X key's actions, in
+		a row at their left, each wider than the day's (the user, 11-23): a
+		row, not a column, so two at once never reach down over the
+		gun's touch buttons on a short phone (placeTouch, placeColumn). (Till
+		12-11 a touch screen's day's button stood in the middle of the top, the
+		others in a row under it: the user, 11-14; then by the world's plate on
+		the top bar's row, then at the actions' left.)
+	]=]
+	local listLayout = list:FindFirstChildOfClass("UIListLayout")
+	local listH = columnH - WORLD_TILE_Y
+	-- START NIGHT and SKIP WAVE alike: in the one spot at the night cluster's
+	-- top on a touch screen, without a key cap; as tall as a column's button,
+	-- in it, on a computer
+	local function fitNight(button: GuiObject)
+		local keySlot = button:FindFirstChild("KeySlot", true)
+		if keySlot and keySlot:IsA("GuiObject") then
+			keySlot.Visible = not touchLayout
+		end
+		fitButton(button, BUTTON_W, if touchLayout then TOUCH_MAIN_TEXT else BUTTON_TEXT)
+		button.Size = UDim2.new(button.Size.X.Scale, 0, BUTTON_H / (if touchLayout then DAY_H else listH), 0)
+	end
+	local function arrangeColumn()
+		for _, button in { world.Main.Button, world.Skip.Button } do
+			button.AnchorPoint = Vector2.zero
+			button.Position = UDim2.fromScale(0, 0)
+			button.Parent = if touchLayout then dayCluster else list
+		end
+		switch.AnchorPoint = Vector2.zero
+		if touchLayout then
+			switch.Parent = dayCluster
+			switch.Position = UDim2.fromScale(0, (BUTTON_H + DAY_SWITCH_GAP) / DAY_H)
+			switch.Size = UDim2.new(switch.Size.X.Scale, 0, SWITCH_H / DAY_H, 0)
+		else
+			switch.Parent = list
+			switch.Position = UDim2.fromScale(0, 0)
+			switch.Size = UDim2.new(switch.Size.X.Scale, 0, SWITCH_H / listH, 0)
+		end
+		if listLayout then
+			listLayout.HorizontalAlignment = if touchLayout then Enum.HorizontalAlignment.Right else Enum.HorizontalAlignment.Center
+			listLayout.FillDirection = if touchLayout then Enum.FillDirection.Horizontal else Enum.FillDirection.Vertical
+			-- COLUMN_GAP design pixels apart: a share of the list along the way it fills
+			listLayout.Padding = UDim.new(COLUMN_GAP / (if touchLayout then BUTTON_W else listH), 0)
+		end
 	end
 
 	column:GetPropertyChangedSignal("AbsoluteSize"):Connect(placeColumn)
+	column:GetPropertyChangedSignal("AbsoluteSize"):Connect(placeTouch)
 	touchBlock:GetPropertyChangedSignal("AbsoluteSize"):Connect(placeTouch)
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(placeTouch)
 	onLayout(function()
 		local scale = if touchLayout then TOUCH_COLUMN_SCALE else 1
 		if (column:GetAttribute("Scale") or 1) ~= scale then
@@ -866,14 +1271,54 @@ local function buildWorld(gui: ScreenGui)
 		end
 		arrangeColumn()
 		showWorld()
-		placeColumn()
-		placeTouch()
-		fitButton(world.Main.Button, BUTTON_W, if touchLayout then TOUCH_MAIN_TEXT else BUTTON_TEXT)
+		fitNight(world.Main.Button)
+		fitNight(world.Skip.Button)
 		for _, button in narrow do
 			fitNarrow(button)
 		end
-		layoutSwitch(if touchLayout then TOUCH_SWITCH_W else BUTTON_W)
+		layoutSwitch(BUTTON_W)
+		placeColumn()
+		placeTouch()
 	end)
+
+	-- The game's own buttons on the top bar (TopbarPlus) come once it is up:
+	-- waited for, and the plate placed again as they come, go and move
+	local playerGui = LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	if playerGui then
+		task.spawn(function()
+			local screen = playerGui:WaitForChild("TopbarStandard", 120)
+			local holders = screen and screen:WaitForChild("Holders", 10)
+			if not (screen and holders) then
+				return
+			end
+			-- Each end's holder: the plate placed again as its buttons come, go
+			-- and move (the gear goes from one to the other with the layout)
+			local function watchHolder(holder: Instance)
+				if not holder:IsA("GuiObject") then
+					return
+				end
+				holder:GetPropertyChangedSignal("AbsolutePosition"):Connect(placeTouch)
+				holder.ChildAdded:Connect(placeTouch)
+				holder.ChildRemoved:Connect(placeTouch)
+				local layout = holder:FindFirstChildWhichIsA("UIListLayout")
+				if layout then
+					layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(placeTouch)
+				end
+			end
+			local left = holders:WaitForChild("Left", 10)
+			if left then
+				topbarIcons = left
+				watchHolder(left)
+			end
+			local right = holders:WaitForChild("Right", 10)
+			if right then
+				topbarRight = right
+				watchHolder(right)
+			end
+			screen:GetPropertyChangedSignal("Enabled"):Connect(placeTouch)
+			placeTouch()
+		end)
+	end
 
 	UIController:Register("DayNight", cluster)
 	return world
@@ -1513,12 +1958,227 @@ local function buildShopButton(gui: ScreenGui, walletView)
 	end, { lines })
 end
 
--- The barracks', under the shop's
-local function buildBarracksButton(gui: ScreenGui, shopView)
-	local shop: Frame = shopView.Frame
-	return buildTileButton(gui, "Barracks", BARRACKS_BUTTON_PICTURE, BARRACKS_BUTTON_NAME, function()
-		return shop.Position.Y.Offset + shop.AbsoluteSize.Y
-	end, { shop })
+--------------------------------------------------------------------------------
+-- The Grid button: a tile of the hotbar's, left of its first slot
+--------------------------------------------------------------------------------
+
+-- The barracks' defence map, wherever you are (BarracksController). It stood
+-- under the shop's button at the top left; the user, 12-09: "instead of the
+-- HUD grid button where it is, i want to put in the left of the Hotbar
+-- inventory, with a slightly different color ... also i want a hammer as an
+-- icon for it". So it is dressed as Satchel's slots are (HotbarSkinController:
+-- wood lighter at the top, a dark rim, the slot's own corner) in a green wood,
+-- as big as a slot and GRID_GAP slot paddings left of the leftmost showing,
+-- with a hammer and its name on it; shown while the hotbar is. The column at
+-- the top left keeps the shop's alone. (buildTileButton made it before: the
+-- old button's picture and name stay above, BARRACKS_BUTTON_*.)
+local GRID_WOOD = Color3.fromRGB(58, 84, 46)
+local GRID_SHADE = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(140, 132, 126))
+local GRID_RIM = Color3.fromRGB(20, 11, 6)
+local GRID_PICTURE = "hammer_icon"
+local GRID_TEXT = Color3.fromRGB(255, 240, 214)
+-- How far left of the first slot, in Satchel's paddings (theirs is one)
+local GRID_GAP = 2
+-- The key that presses it on a computer, its cap in the tile's corner as
+-- Satchel numbers its slots (the user, 12-09: "you should be able to open it
+-- using key 0 on PC"). Satchel keys only slots 1 to 9 here: 0 is free.
+local GRID_KEY = Enum.KeyCode.Zero
+local GRID_KEY_CAP = "0"
+
+local function buildGridSlot(gui: ScreenGui)
+	local holder = Instance.new("Frame")
+	holder.Name = "BarracksButton"
+	holder.BackgroundTransparency = 1
+	holder.BorderSizePixel = 0
+	holder.Size = UDim2.fromOffset(SATCHEL_SLOT, SATCHEL_SLOT)
+	holder.Visible = false
+	holder.Parent = gui
+
+	-- What pressing it does, as its controller says (onPress)
+	local handler: (() -> ())? = nil
+	local button = Instance.new("TextButton")
+	button.Name = "Barracks"
+	button.Text = ""
+	button.AutoButtonColor = false
+	button.BackgroundColor3 = GRID_WOOD
+	button.BorderSizePixel = 0
+	button.AnchorPoint = Vector2.new(0.5, 0.5)
+	button.Position = UDim2.fromScale(0.5, 0.5)
+	button.Size = UDim2.fromScale(1, 1)
+	button.Parent = holder
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 0)
+	corner.Parent = button
+	local shade = Instance.new("UIGradient")
+	shade.Color = GRID_SHADE
+	shade.Rotation = 90
+	shade.Parent = button
+	local rim = Instance.new("UIStroke")
+	rim.Name = "SkinRim"
+	rim.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	rim.Color = GRID_RIM
+	rim.Thickness = SLOT_RIM
+	rim.Transparency = 0.15
+	-- (kept as it is on phones: UIController thins every other outline there)
+	rim:SetAttribute("PxThickness", SLOT_RIM)
+	rim.Parent = button
+
+	local asset = UiAssets[GRID_PICTURE]
+	local icon = Instance.new("ImageLabel")
+	icon.Name = "Icon"
+	icon.BackgroundTransparency = 1
+	icon.Image = asset and asset.Id or ""
+	icon.ScaleType = Enum.ScaleType.Fit
+	icon.AnchorPoint = Vector2.new(0.5, 0.5)
+	icon.Position = UDim2.fromScale(0.5, 0.4)
+	icon.Size = UDim2.fromScale(0.68, 0.68)
+	icon.ZIndex = 2
+	icon.Parent = button
+
+	local label = Instance.new("TextLabel")
+	label.Name = "Label"
+	label.BackgroundTransparency = 1
+	label.Text = BARRACKS_BUTTON_NAME
+	label.TextColor3 = GRID_TEXT
+	label.FontFace = F.Label
+	label.TextScaled = true
+	label.AnchorPoint = Vector2.new(0.5, 1)
+	label.Position = UDim2.fromScale(0.5, 0.96)
+	label.Size = UDim2.fromScale(0.86, 0.24)
+	label.ZIndex = 3
+	label.Parent = button
+	local outline = Instance.new("UIStroke")
+	outline.Color = GRID_RIM
+	outline.Thickness = 1
+	outline:SetAttribute("PxThickness", 1)
+	outline.Parent = label
+
+	UiDraw.hoverable(button, function()
+		if handler then
+			handler()
+		end
+	end)
+
+	-- The key's cap, top left, shown with a keyboard's layout only
+	local cap = Instance.new("TextLabel")
+	cap.Name = "KeyCap"
+	cap.BackgroundTransparency = 1
+	cap.Text = GRID_KEY_CAP
+	cap.TextColor3 = GRID_TEXT
+	cap.FontFace = F.Label
+	cap.TextScaled = true
+	cap.TextXAlignment = Enum.TextXAlignment.Left
+	cap.Position = UDim2.fromScale(0.08, 0.04)
+	cap.Size = UDim2.fromScale(0.3, 0.26)
+	cap.ZIndex = 3
+	cap.Parent = button
+	local capOutline = outline:Clone()
+	capOutline.Parent = cap
+	onLayout(function()
+		cap.Visible = not touchLayout
+	end)
+
+	-- The key: as a click, while the tile shows (not while typing in the chat,
+	-- nor with the HUD put away -- the map itself among what puts it away)
+	UserInputService.InputBegan:Connect(function(input, processed)
+		if processed or input.KeyCode ~= GRID_KEY then
+			return
+		end
+		if gui.Enabled and holder.Visible and handler then
+			UiSound.play("press")
+			handler()
+		end
+	end)
+
+	-- Beside Satchel's leftmost slot showing, as big as it, its corner its
+	-- own; shown while the bar is, at none showing where the first would be
+	task.spawn(function()
+		local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+		local backpack = playerGui:WaitForChild("BackpackGui", 30)
+		local frame = backpack and backpack:WaitForChild("Backpack", 10)
+		local hotbar = frame and frame:WaitForChild("Hotbar", 10)
+		if not (backpack and frame and hotbar) then
+			warn("[GameHud] no Satchel hotbar to stand the Grid button by: it stays hidden")
+			return
+		end
+
+		local queued = false
+		local function place()
+			queued = false
+			local scaler = frame:FindFirstChild(HOTBAR_SCALE)
+			local s = if scaler and scaler:IsA("UIScale") then scaler.Scale else 1
+			local first: GuiObject? = nil
+			for _, slot in hotbar:GetChildren() do
+				if slot:IsA("GuiButton") and slot.Visible and slot.AbsoluteSize.X > 0 then
+					if not first or slot.AbsolutePosition.X < first.AbsolutePosition.X then
+						first = slot
+					end
+				end
+			end
+			local shown = backpack.Enabled and frame.Visible and hotbar.Visible and hotbar.AbsoluteSize.X > 0
+			holder.Visible = shown
+			if not shown then
+				return
+			end
+			local size = SATCHEL_SLOT * s
+			local left, top
+			if first then
+				size = first.AbsoluteSize.X
+				left, top = first.AbsolutePosition.X, first.AbsolutePosition.Y
+				local theirs = first:FindFirstChildOfClass("UICorner")
+				if theirs then
+					corner.CornerRadius = UDim.new(theirs.CornerRadius.Scale, theirs.CornerRadius.Offset * s)
+				end
+			else
+				left = hotbar.AbsolutePosition.X + hotbar.AbsoluteSize.X / 2 - size / 2
+				top = hotbar.AbsolutePosition.Y + SATCHEL_PAD * s
+			end
+			rim.Thickness = SLOT_RIM * s
+			local origin = gui.AbsolutePosition
+			local x = left - GRID_GAP * SATCHEL_PAD * s - size - origin.X
+			holder.Size = UDim2.fromOffset(math.floor(size + 0.5), math.floor(size + 0.5))
+			holder.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(top - origin.Y + 0.5))
+		end
+		local function queue()
+			if not queued then
+				queued = true
+				task.defer(place)
+			end
+		end
+		local function watchSlot(slot: Instance)
+			if slot:IsA("GuiButton") then
+				slot:GetPropertyChangedSignal("Visible"):Connect(queue)
+				slot:GetPropertyChangedSignal("AbsolutePosition"):Connect(queue)
+				slot:GetPropertyChangedSignal("AbsoluteSize"):Connect(queue)
+			end
+		end
+		for _, slot in hotbar:GetChildren() do
+			watchSlot(slot)
+		end
+		hotbar.ChildAdded:Connect(function(slot)
+			watchSlot(slot)
+			queue()
+		end)
+		hotbar.ChildRemoved:Connect(queue)
+		for _, watched in { hotbar, frame } do
+			watched:GetPropertyChangedSignal("Visible"):Connect(queue)
+			watched:GetPropertyChangedSignal("AbsolutePosition"):Connect(queue)
+			watched:GetPropertyChangedSignal("AbsoluteSize"):Connect(queue)
+		end
+		backpack:GetPropertyChangedSignal("Enabled"):Connect(queue)
+		gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(queue)
+		gui:GetPropertyChangedSignal("AbsolutePosition"):Connect(queue)
+		place()
+	end)
+
+	local view = { Frame = holder, Button = button }
+	-- What pressing it does
+	function view.onPress(callback: () -> ())
+		handler = callback
+	end
+	UIController:Register("BarracksButton", holder)
+	return view
 end
 
 --------------------------------------------------------------------------------
@@ -1765,6 +2425,10 @@ local AMMO_CORNER = "AmmoBoxCorner"
 -- hp and armour ui"), its left edge on theirs, STACK_GAP over them: its bottom
 -- left corner, on PlayerGui as AMMO_CORNER_TOUCH, in the same screen space
 local AMMO_CORNER_TOUCH = "AmmoBoxCornerTouch"
+-- And how wide the health bar is there, from the heart's left edge (the
+-- bars' own left) to the bar's right end, in the same screen pixels: the box
+-- is drawn as wide (the user, 12-07: "make the same width as hp bar")
+local AMMO_WIDTH_TOUCH = "AmmoBoxWidthTouch"
 -- The ring round the headshot: the HUD's medallion gold on dark wood
 local RING = Color3.fromRGB(214, 154, 58)
 local RING_FILL = Color3.fromRGB(44, 26, 15)
@@ -2043,14 +2707,20 @@ local function buildPlayer(gui: ScreenGui)
 	vitals:GetPropertyChangedSignal("AbsoluteSize"):Connect(placeTouch)
 	onBaseline(placeTouch)
 	-- The gun's ammo box standing on the bars, on a touch screen: their top left
-	-- corner, STACK_GAP over it (design pixels, scaled as the bars are), said on
-	-- PlayerGui for the gun's GuiController; nothing said on a computer
+	-- corner, STACK_GAP over it (design pixels, scaled as the bars are), and the
+	-- health bar's width from there (AMMO_WIDTH_TOUCH), said on PlayerGui for
+	-- the gun's GuiController; nothing said on a computer
 	local function dockTouch()
 		local size = touch.AbsoluteSize
-		local corner = nil
+		local corner, width = nil, nil
 		if touchLayout and size.Y > 0 then
 			local gap = STACK_GAP * size.Y / TOUCH_HEALTH_H
 			corner = Vector2.new(touch.AbsolutePosition.X, touch.AbsolutePosition.Y - gap)
+			width = (TOUCH_BADGE_X + TOUCH_HEALTH_BAR_W) * size.Y / TOUCH_HEALTH_H
+		end
+		-- The width first, so the box is shaped for it as it goes on the corner
+		if playerGui:GetAttribute(AMMO_WIDTH_TOUCH) ~= width then
+			playerGui:SetAttribute(AMMO_WIDTH_TOUCH, width)
 		end
 		if playerGui:GetAttribute(AMMO_CORNER_TOUCH) ~= corner then
 			playerGui:SetAttribute(AMMO_CORNER_TOUCH, corner)
@@ -2096,9 +2766,16 @@ local function buildBottom(gui: ScreenGui)
 			if top <= 0 then
 				top = HOTBAR_FALLBACK
 			end
+			-- Standing on what stands on the bar: the gun's tier tab, its
+			-- height over the bar published there (GunTierPickerController)
+			local room = hotbar:GetAttribute("RoomAbove")
+			if type(room) == "number" and room > 0 then
+				top += room
+			end
 			cluster.Position = UDim2.new(0.5, 0, 1, -top - HOTBAR_GAP)
 		end
 		hotbar:GetPropertyChangedSignal("AbsoluteSize"):Connect(follow)
+		hotbar:GetAttributeChangedSignal("RoomAbove"):Connect(follow)
 		follow()
 	end)
 
@@ -2301,10 +2978,10 @@ local INFORMATOR_MIN_SCALE = 0.5
 local INFORMATOR_IN = TweenInfo.new(0.3, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 local INFORMATOR_FADE_IN = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local INFORMATOR_OUT = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
--- On a touch screen the cards stand under the world's words at the top right,
--- right-aligned with them, this much smaller; TOUCH_INFORMATOR_GAP under them,
--- dropping in from TOUCH_INFORMATOR_DROP above (design pixels: the words', and
--- the card's), not from past the screen's top over the words
+-- On a touch screen the cards stand in the middle under the world's plate,
+-- this much smaller; TOUCH_INFORMATOR_GAP under it, dropping in from
+-- TOUCH_INFORMATOR_DROP above (design pixels: the plate's, and the card's), not
+-- from past the screen's top over the plate
 local TOUCH_INFORMATOR_SCALE = 0.75
 local TOUCH_INFORMATOR_GAP = 6
 local TOUCH_INFORMATOR_DROP = 24
@@ -2319,17 +2996,29 @@ local function buildInformator(gui: ScreenGui, world)
 
 	-- Midway between the tile's right end and the column's left, smaller should
 	-- the room between be too little. On a touch screen under the world's
-	-- words at the top right.
-	local tile, column, words = world.Tile, world.Column, world.TouchFrame
+	-- plate, in its middle -- moved left, should the column's actions in their
+	-- row reach under it (two at once on a narrow phone).
+	local tile, column, words, list = world.Tile, world.Column, world.TouchFrame, world.ColumnList
 	local function follow()
 		if touchLayout then
 			if math.abs((cluster:GetAttribute("Scale") or 1) - TOUCH_INFORMATOR_SCALE) > 1e-3 then
 				UiBuild.setClusterScale(cluster, TOUCH_INFORMATOR_SCALE)
 			end
-			local unit = words.AbsoluteSize.X / TOUCH_WORLD_W
-			local under = words.AbsolutePosition.Y + words.AbsoluteSize.Y - gui.AbsolutePosition.Y
-			cluster.AnchorPoint = Vector2.new(1, 0)
-			cluster.Position = UDim2.new(1 - TOUCH_EDGE, 0, 0, math.floor(under + TOUCH_INFORMATOR_GAP * unit + 0.5))
+			local unit = words.AbsoluteSize.X / TOUCH_TILE_W
+			local bottom = words.AbsolutePosition.Y + words.AbsoluteSize.Y
+			local middle = words.AbsolutePosition.X + words.AbsoluteSize.X / 2 - gui.AbsolutePosition.X
+			local half = cluster.AbsoluteSize.X / 2
+			for _, button in list:GetChildren() do
+				if button:IsA("GuiObject") and button.Visible then
+					local left = button.AbsolutePosition.X - gui.AbsolutePosition.X
+					middle = math.min(middle, left - TOUCH_INFORMATOR_GAP * unit - half)
+				end
+			end
+			cluster.AnchorPoint = Vector2.new(0.5, 0)
+			cluster.Position = UDim2.fromOffset(
+				math.floor(middle + 0.5),
+				math.floor(bottom - gui.AbsolutePosition.Y + TOUCH_INFORMATOR_GAP * unit + 0.5)
+			)
 			return
 		end
 		cluster.AnchorPoint = Vector2.new(0.5, 0)
@@ -2352,6 +3041,13 @@ local function buildInformator(gui: ScreenGui, world)
 		watched:GetPropertyChangedSignal("AbsolutePosition"):Connect(follow)
 		watched:GetPropertyChangedSignal("AbsoluteSize"):Connect(follow)
 	end
+	-- An action shown or hidden in the column's row, and the card's own size
+	-- once it is drawn at its touch screen's scale
+	local listLayout = list:FindFirstChildOfClass("UIListLayout")
+	if listLayout then
+		listLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(follow)
+	end
+	cluster:GetPropertyChangedSignal("AbsoluteSize"):Connect(follow)
 	onLayout(follow)
 
 	-- How far up a card goes to be out of sight: from where it stands to past
@@ -2593,7 +3289,7 @@ local function build()
 		Waiting = buildWaiting(gui),
 		Wallet = wallet,
 		ShopButton = shopButton,
-		BarracksButton = buildBarracksButton(gui, shopButton),
+		BarracksButton = buildGridSlot(gui),
 		Base = buildBase(gui, wallet),
 		Bottom = bottom,
 		Player = player,

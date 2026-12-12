@@ -117,6 +117,20 @@ function Turret.new(part: BasePart, npcSystem)
 end
 
 --[=[
+	Its damage and cadence read again off the part. Built frozen at what was
+	paid for, but a barracks boost coming or going -- a player joining or
+	leaving -- changes what a tower already standing does
+	(BarracksService:_applyBoost).
+]=]
+function Turret:Retune()
+	local part = self._part
+	local fireRate = part:GetAttribute("FireRate") or 0
+	local damage = part:GetAttribute("Damage") or 0
+	self._shotDamage = if fireRate > 0 then damage / fireRate else 0
+	self._interval = if fireRate > 0 then 1 / fireRate else math.huge
+end
+
+--[=[
 	Points the tower at `netId`, or at nothing, and tells the clients.
 
 	Only sends on an actual change. A tower firing ten times a second at the

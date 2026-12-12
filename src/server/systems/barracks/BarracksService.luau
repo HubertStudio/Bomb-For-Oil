@@ -22,6 +22,10 @@ local ClassService = shared("ClassService")
 local PlacementGrid = shared("PlacementGrid")
 local BarrackConfig = shared("BarrackConfig")
 local growBarracksGround = shared("growBarracksGround")
+-- The Lobby's barracks boosts: bought there for each kind of defence, they
+-- count here on every one placed (BOOST_ATTRIBUTE)
+local Data = shared("Data")
+local BarracksBoostConfig = shared("BarracksBoostConfig")
 
 -- The barracks model levelling up, on every client (BarracksController)
 local increaseBarrackModel = Net.Server("BarracksIncrease"):Event("IncreaseBarrackModel")
@@ -94,6 +98,48 @@ local PLACED_TAG = "PlacedDefence"
 -- Invisible: the defence's own model, drawn over it on each client, is all
 -- that shows (the user, 12-04: "make it 1"; it was a faint 0.9 box)
 local PLACED_TRANSPARENCY = 1
+
+--[=[
+	The Lobby's barracks boosts (BarracksBoostConfig; the user, 12-06): a
+	defence of a kind the config lists gets, in this round, the highest
+	boost any player in the server has bought for that kind ("for multiplier
+	take the biggest boost between of all players in the server for that
+	specific defence") -- its damage and its health up by the config's share
+	a level. Not the Tesla Tower, a totem or a Robux defence.
+
+	On the workspace, for every client's panels (barracksBoost):
+	BOOST_ATTRIBUTE .. id the level the kind gets now, 0 for none, and
+	BOOST_BY_ATTRIBUTE .. id the UserId of the player it comes from, 0 for
+	nobody. On each placed part, BOOST_ATTRIBUTE the level it has.
+
+	The records keep the stats as bought, unboosted: the boost goes onto the
+	part as it is built (buildPlacedPart), and onto the ones standing
+	whenever a kind's level changes -- a player joining or leaving
+	(_refreshBoosts, _applyBoost).
+]=]
+local BOOST_ATTRIBUTE = "BarracksBoost"
+local BOOST_BY_ATTRIBUTE = "BarracksBoostBy"
+
+-- [kind] = the boost level the defences of that kind get now
+local boostLevels: { [string]: number } = {}
+
+-- The boost level a defence bought as `record` gets now: 0 for none
+local function boostFor(record): number
+	if record.totem or record.stock or not BarracksBoostConfig.get(record.name) then
+		return 0
+	end
+	return boostLevels[record.name] or 0
+end
+
+-- `value` with what boost level `level` adds to `stat` ("damage",
+-- "hitpoints"), to the hundredth
+local function boosted(value: number?, stat: string, level: number): number
+	local base = tonumber(value) or 0
+	if level <= 0 or base == 0 then
+		return base
+	end
+	return math.floor(base * BarracksBoostConfig.multiplier(stat, level) * 100 + 0.5) / 100
+end
 
 local ArcherTowerConfig = shared("ArcherTowerConfig")
 local CanonConfig = shared("CanonConfig")
@@ -181,6 +227,13 @@ local BarracksService = {
     -- [part] = the component running it, for placed defences that do something.
     -- A fence has no entry: it is a wall, and there is nothing to tick.
     _defences = {},
+
+	-- [UserId] = { boosts = their saved BarracksBoost, order = how many came
+	-- before them }: everyone here whose data is in (_refreshBoosts)
+	_boostsOf = {},
+	_boostJoins = 0,
+	-- [kind] = the UserId whose boost the kind gets now
+	_boostBy = {},
 
     _items = {},
     _barrackLevel = 0,
@@ -490,7 +543,12 @@ local function buildPlacedPart(record, cframe: CFrame, size: Vector3, owner: Pla
 	-- engages at once -- 0 none, 1 one at a time, 2 everything in range -- so a
 	-- fence is Attack 0 and is only ever a wall with hitpoints.
 	part:SetAttribute("Attack", record.attack)
-	part:SetAttribute("Damage", record.damage)
+	-- With the barracks boost its kind gets now on top (boostFor), taken up
+	-- again on the ones standing whenever that changes (_applyBoost)
+	local boost = boostFor(record)
+	part:SetAttribute(BOOST_ATTRIBUTE, boost)
+	part:SetAttribute("Damage", boosted(record.damage, "damage", boost))
+	local maxHitpoints = boosted(record.hitpoints, "hitpoints", boost)
 	-- What the wave has to chew through. Zombies take this down and nothing else
 	-- -- _updateDefences is what actually removes the part once it reaches zero,
 	-- because only this service knows which grid cells to give back.
@@ -501,13 +559,17 @@ local function buildPlacedPart(record, cframe: CFrame, size: Vector3, owner: Pla
 	-- A defence placed again after being lifted keeps the damage it had taken:
 	-- lifting and putting back down must not be a free repair. Its maximum stays
 	-- what was paid for, so its health bar still reads against the full amount.
-	part:SetAttribute("Hitpoints", record.currentHitpoints or record.hitpoints)
+	-- (No more than its boosted maximum: a boost gone while it was carried)
+	part:SetAttribute(
+		"Hitpoints",
+		if record.currentHitpoints then math.min(record.currentHitpoints, maxHitpoints) else maxHitpoints
+	)
 
 	-- What it started with, so a health bar has something to divide by. Needed as
 	-- its own attribute rather than read once at placement: a client joining
 	-- mid-night finds a defence already half broken and has no other way to know
 	-- how much of the bar that is.
-	part:SetAttribute("MaxHitpoints", record.hitpoints)
+	part:SetAttribute("MaxHitpoints", maxHitpoints)
 	part:SetAttribute("FireRate", record.fireRate)
 	part:SetAttribute("Blast", record.blast)
 
@@ -1153,6 +1215,107 @@ function BarracksService:MovePlacement(
 	return newPart
 end
 
+--[=[
+	The barracks boost every kind of defence gets now: the highest any
+	player here has for it (BarracksBoost/<id> in their data). On a tie it
+	stays whose it was, or goes to whoever came first. Put on the workspace,
+	and onto the defences standing whenever a kind's level changes.
+]=]
+function BarracksService:_refreshBoosts()
+	for _, defence in BarracksBoostConfig.Defences do
+		local kind = defence.Id
+		local current = self._boostBy[kind]
+		local best, by, order = 0, nil, math.huge
+		for userId, entry in self._boostsOf do
+			local level = math.clamp(math.floor(tonumber(entry.boosts[kind]) or 0), 0, BarracksBoostConfig.MaxBoost)
+			if level <= 0 then
+				continue
+			end
+			if level > best or (level == best and by ~= current and (userId == current or entry.order < order)) then
+				best, by, order = level, userId, entry.order
+			end
+		end
+		self._boostBy[kind] = by
+		-- Whose first, so a panel drawn again on the level names the right one
+		workspace:SetAttribute(BOOST_BY_ATTRIBUTE .. kind, by or 0)
+		if (boostLevels[kind] or 0) ~= best then
+			boostLevels[kind] = best
+			self:_applyBoost(kind)
+		end
+		workspace:SetAttribute(BOOST_ATTRIBUTE .. kind, best)
+	end
+end
+
+--[=[
+	The defences of `kind` standing now, given the boost it gets now: their
+	damage, and their health as a share of their maximum -- a boost coming
+	or going is neither a repair nor a wound -- read again by whatever runs
+	them (Turret, Trap: Retune).
+]=]
+function BarracksService:_applyBoost(kind: string)
+	for part, placement in self._placementByPart do
+		local record = placement.record
+		if placement.name ~= kind or not record then
+			continue
+		end
+		local boost = boostFor(record)
+		part:SetAttribute(BOOST_ATTRIBUTE, boost)
+		part:SetAttribute("Damage", boosted(record.damage, "damage", boost))
+		local maxHitpoints = boosted(record.hitpoints, "hitpoints", boost)
+		local oldMax = part:GetAttribute("MaxHitpoints") or 0
+		if maxHitpoints > 0 and oldMax > 0 and maxHitpoints ~= oldMax then
+			local share = math.clamp((part:GetAttribute("Hitpoints") or 0) / oldMax, 0, 1)
+			part:SetAttribute("MaxHitpoints", maxHitpoints)
+			part:SetAttribute("Hitpoints", math.floor(share * maxHitpoints * 100 + 0.5) / 100)
+		end
+		local component = self._defences[part]
+		if component and component.Retune then
+			component:Retune()
+		end
+	end
+end
+
+--[=[
+	Everyone's barracks boosts, from their data as it comes in, kept while
+	they are here and let go as they leave (_refreshBoosts)
+]=]
+function BarracksService:_watchBoosts()
+	for _, defence in BarracksBoostConfig.Defences do
+		workspace:SetAttribute(BOOST_ATTRIBUTE .. defence.Id, 0)
+		workspace:SetAttribute(BOOST_BY_ATTRIBUTE .. defence.Id, 0)
+	end
+	Data:onReady(function(user)
+		local player = user:getInstance()
+		local userId = user.UserId
+		self._boostJoins += 1
+		local order = self._boostJoins
+		user:observe(BarracksBoostConfig.DataKey, function(saved)
+			if not (player and player.Parent) then
+				return
+			end
+			-- Copied a kind at a time: what comes may be a read-only view
+			local boosts = {}
+			if type(saved) == "table" then
+				for _, defence in BarracksBoostConfig.Defences do
+					boosts[defence.Id] = saved[defence.Id]
+				end
+			end
+			self._boostsOf[userId] = { boosts = boosts, order = order }
+			self:_refreshBoosts()
+		end)
+	end)
+	Data:onLeaving(function(user)
+		self:_forgetBoosts(user.UserId)
+	end)
+end
+
+function BarracksService:_forgetBoosts(userId: number)
+	if self._boostsOf[userId] then
+		self._boostsOf[userId] = nil
+		self:_refreshBoosts()
+	end
+end
+
 function BarracksService:onStart()
 	RunService.Heartbeat:Connect(Profiler.wrap("Defences.Server", function(dt)
 		self:_updateDefences(dt)
@@ -1690,7 +1853,13 @@ function BarracksService:onStart()
 		if not player then
 			return false, "gone"
 		end
-		local placed, why = self:PlaceFromMap(player, kind, surface, cells, turns, size)
+		-- Its own error caught and written to the server's log, and answered
+		-- as a refusal the map says on screen (BarracksViewController)
+		local ok, placed, why = pcall(self.PlaceFromMap, self, player, kind, surface, cells, turns, size)
+		if not ok then
+			warn("[Barracks] placing from the map failed:", placed)
+			return false, "error"
+		end
 		if not placed then
 			return false, why
 		end
@@ -1766,9 +1935,13 @@ function BarracksService:onStart()
 		return true
 	end)
 
-	-- No stale records for players who left mid-carry
+	-- The barracks boosts everyone here brings from the Lobby
+	self:_watchBoosts()
+
+	-- No stale records for players who left mid-carry, nor boosts
 	Players.PlayerRemoving:Connect(function(player)
 		self._carriedDefence[player] = nil
+		self:_forgetBoosts(player.UserId)
 	end)
 end
 

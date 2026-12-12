@@ -3,6 +3,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
+local TextService = game:GetService("TextService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
@@ -54,6 +55,33 @@ local AMMO_BOX_SCALE = 0.6
 local GUN_VIEW = Vector2.new(130, 64)
 local GUN_ROOM = 1.12
 
+-- On a touch screen the box is lower, and of one width whatever the count, with
+-- the next-gun card standing on it as wide as it is (GunUnlockController; the
+-- user, 12-07: "you can decrease the height of the ammo frame", "also make the
+-- same width as the ammo frame for mobile"). In the template's pixels: the
+-- gun's slot as tall as the ammo's labels (40), the padding over and under
+-- them, and the box's width -- what a two-digit magazine (Tiers I, II and IV)
+-- takes with the count's digits in a slot as wide as DIGIT_W each, the widest
+-- digit at the count's size (0 and 8 are 21 in BuilderSans ExtraBold). A
+-- narrower gun's sits in the middle of it; beside Tier V's three digits the
+-- gun's slot is narrower (gunRoom), and no next gun is offered then.
+local GUN_VIEW_TOUCH = Vector2.new(130, 40)
+local BOX_PAD_TOUCH = 6
+local BOX_W_TOUCH = 236
+local DIGIT_W = 22
+-- That box's size on screen, its rim included, said on PlayerGui for the card
+local AMMO_SIZE_TOUCH = "AmmoBoxSizeTouch"
+-- How wide the HUD wants it there, its rim included, in screen pixels: as wide
+-- as the health bar it stands on, from the heart's left edge to the bar's right
+-- end (GameHud; the user, 12-07: "make the same width as hp bar"). The whole box
+-- is drawn at the scale that makes it so (its UIScale, updateScale) -- its gun
+-- and numbers too, as the bar's words go with the HUD's scale -- kept within
+-- FIT_SCALE. Till the HUD says it, the box is drawn at AMMO_BOX_SCALE.
+local AMMO_WIDTH_TOUCH = "AmmoBoxWidthTouch"
+local FIT_SCALE = NumberRange.new(0.25, 1)
+-- The count's "/size" is in this font (dress), measured for gunRoom
+local NUMBERS_FONT = Enum.Font.BuilderSansExtraBold
+
 -- How far the box's rim (dress) reaches out past its edge, in screen pixels
 local function rimReach(box: GuiObject, scale: number): number
 	local rim = box:FindFirstChildOfClass("UIStroke")
@@ -69,20 +97,26 @@ end
 
 --[=[
 	The gun on the box's left as the hotbar shows it: its model, in the skin
-	the server put on it, framed by a camera of its own (itemViewport). Over
-	the old icon, which stays under it should the gun have no model to show.
+	the server put on it, framed by a camera of its own (itemViewport), in a
+	slot `slot` big (GUN_VIEW, or GUN_VIEW_TOUCH on a touch screen). Over the
+	old icon, which stays under it should the gun have no model to show.
 ]=]
-local function showGun(blasterGui: ScreenGui, blaster: Tool)
+local function showGun(blasterGui: ScreenGui, blaster: Tool, slot: Vector2)
 	local box = blasterGui:FindFirstChild("Blaster")
 	local icon = box and box:FindFirstChild("IconLabel")
 	if not (icon and icon:IsA("ImageLabel")) then
 		return
 	end
-	icon.Size = UDim2.fromOffset(GUN_VIEW.X, GUN_VIEW.Y)
+	icon.Size = UDim2.fromOffset(slot.X, slot.Y)
 	icon.ScaleType = Enum.ScaleType.Fit
 
 	local views = itemViewport()
 	if not views then
+		return
+	end
+	-- Its still picture, cropped to the gun (itemViewport.still), where it has
+	-- one: no live view to pay for every frame the gun is out
+	if views.still(icon, blaster, true) then
 		return
 	end
 	-- Its own viewport, filling the slot: itemViewport draws into the one it finds
@@ -108,7 +142,7 @@ local function showGun(blasterGui: ScreenGui, blaster: Tool)
 		return
 	end
 	local frame, size = model:GetBoundingBox()
-	local aspect = GUN_VIEW.X / GUN_VIEW.Y
+	local aspect = slot.X / slot.Y
 	local across, down = 0, 0
 	for _, x in { -0.5, 0.5 } do
 		for _, y in { -0.5, 0.5 } do
@@ -248,8 +282,8 @@ function GuiController.new(blaster: Tool)
 	local blasterGui = blasterGuiTemplate:Clone()
 	dress(blasterGui)
 	blasterGui.Blaster.IconLabel.Image = blaster.TextureId
-	-- The gun itself on the left, as in the hotbar
-	showGun(blasterGui, blaster)
+	-- The gun itself on the left, as in the hotbar: drawn once the box is
+	-- shaped for the screen (shapeBox, from initialize)
 	-- A magazine of 0 is a gun that never runs out (the Tesla gun): nothing to
 	-- count against, so no "/size" after the ammo
 	local magazineLabel = blasterGui.Blaster.Ammo.MagazineLabel
@@ -301,6 +335,11 @@ function GuiController.new(blaster: Tool)
 		leadingZeros = leadingZeros,
 		ammo = 0,
 		reloading = false,
+		-- The slot the gun was last drawn in (showGun), nil till it is
+		slot = nil :: Vector2?,
+		-- How wide the box is drawn, rim and all, in screen pixels, while it
+		-- stands on the HUD's health bar on a touch screen (shapeBox)
+		fitWidth = nil :: number?,
 		-- Moves made by settle since the box was last put anywhere, and
 		-- whether a measuring is already waiting for the next frame
 		settling = 0,
@@ -330,8 +369,9 @@ function GuiController:initialize()
 	)
 
 	-- The HUD's player card in the corner growing or going: the box stands on it
-	-- -- or on a touch screen, its health and armour bars at the bottom left
-	for _, attribute in { AMMO_CORNER, AMMO_CORNER_TOUCH } do
+	-- -- or on a touch screen, its health and armour bars at the bottom left,
+	-- as wide as the health bar
+	for _, attribute in { AMMO_CORNER, AMMO_CORNER_TOUCH, AMMO_WIDTH_TOUCH } do
 		table.insert(
 			self.connections,
 			playerGui:GetAttributeChangedSignal(attribute):Connect(function()
@@ -353,7 +393,7 @@ function GuiController:initialize()
 	table.insert(
 		self.connections,
 		self.blaster:GetAttributeChangedSignal("SkinTexture"):Connect(function()
-			showGun(self.blasterGui, self.blaster)
+			showGun(self.blasterGui, self.blaster, self.slot or GUN_VIEW)
 		end)
 	)
 
@@ -443,9 +483,112 @@ function GuiController:updateScale()
 	local minScreenSize = math.min(self.blasterGui.AbsoluteSize.X, self.blasterGui.AbsoluteSize.Y)
 	local isSmallScreen = minScreenSize < Constants.UI_SMALL_SCREEN_THRESHOLD
 	-- AMMO_BOX_SCALE everywhere, and no bigger on a small screen
-	self.blasterGui.UIScale.Scale = if isSmallScreen
-		then math.min(Constants.UI_SMALL_SCREEN_SCALE, AMMO_BOX_SCALE)
-		else AMMO_BOX_SCALE
+	local scale = if isSmallScreen then math.min(Constants.UI_SMALL_SCREEN_SCALE, AMMO_BOX_SCALE) else AMMO_BOX_SCALE
+	-- Standing on the HUD's health bar on a touch screen: whatever scale draws
+	-- its one width (BOX_W_TOUCH) and its rim as wide as that bar (shapeBox)
+	if self.fitWidth then
+		local rim = self.blasterGui.Blaster:FindFirstChildOfClass("UIStroke")
+		local thickness = if rim and rim.Enabled then rim.Thickness else 0
+		scale = math.clamp(self.fitWidth / (BOX_W_TOUCH + 2 * thickness), FIT_SCALE.Min, FIT_SCALE.Max)
+	end
+	if self.blasterGui.UIScale.Scale ~= scale then
+		self.blasterGui.UIScale.Scale = scale
+	end
+end
+
+--[=[
+	What the box's one width on a touch screen (BOX_W_TOUCH) leaves the gun
+	beside the count, in the template's pixels: less the box's padding at
+	either side and the gap between the two, the count's slot (DIGIT_W a
+	digit) and the "/size" after it, as wide as its words are at its size --
+	whether or not that shows (an endless gun's does not), so the gun is the
+	same size either way.
+]=]
+function GuiController:gunRoom(): number
+	local box = self.blasterGui.Blaster
+	local room = BOX_W_TOUCH - self.leadingZeros * DIGIT_W
+	local padding = box:FindFirstChildOfClass("UIPadding")
+	if padding then
+		room -= padding.PaddingLeft.Offset + padding.PaddingRight.Offset
+	end
+	local list = box:FindFirstChildOfClass("UIListLayout")
+	if list then
+		room -= list.Padding.Offset
+	end
+	local magazine = box.Ammo.MagazineLabel
+	if magazine.Text ~= "" then
+		room -= TextService:GetTextSize(magazine.Text, magazine.TextSize, NUMBERS_FONT, Vector2.new(1e4, 1e4)).X
+	end
+	return room
+end
+
+--[=[
+	The box shaped for where it stands: on the HUD's health and armour bars on
+	a touch screen, lower and of one width (GUN_VIEW_TOUCH, BOX_PAD_TOUCH,
+	BOX_W_TOUCH), drawn as wide as the health bar (AmmoBoxWidthTouch), its
+	size said on PlayerGui (AmmoBoxSizeTouch) for the next-gun card standing
+	on it; anywhere else as the template has it. The gun drawn again when
+	its slot changes.
+]=]
+function GuiController:shapeBox(touch: boolean)
+	local box = self.blasterGui.Blaster
+	local shape = blasterGuiTemplate.Blaster
+	local padding = box:FindFirstChildOfClass("UIPadding")
+	local templatePadding = shape:FindFirstChildOfClass("UIPadding")
+	if padding and templatePadding then
+		padding.PaddingTop = if touch then UDim.new(0, BOX_PAD_TOUCH) else templatePadding.PaddingTop
+		padding.PaddingBottom = if touch then UDim.new(0, BOX_PAD_TOUCH) else templatePadding.PaddingBottom
+	end
+	-- On a touch screen as wide as the health bar it stands on, at whatever
+	-- scale that takes (updateScale): BOX_W_TOUCH across whatever is in it,
+	-- the gun's slot made to fit beside the count (gunRoom). Till the HUD
+	-- says how wide, that width is its least, AutomaticSize widening it for more.
+	local width = playerGui:GetAttribute(AMMO_WIDTH_TOUCH)
+	local fitted = touch and type(width) == "number" and width > 0
+	self.fitWidth = if fitted then width else nil
+	self:updateScale()
+	box.Size = if touch then UDim2.fromOffset(BOX_W_TOUCH, 0) else shape.Size
+	box.AutomaticSize = if fitted then Enum.AutomaticSize.Y else shape.AutomaticSize
+	-- The count's digits in a slot as wide as the most of them take, so the
+	-- box keeps its width as the count runs down
+	local count = box.Ammo.AmmoLabel
+	local countSize = shape.Ammo.AmmoLabel.Size
+	count.Size = if touch
+		then UDim2.new(countSize.X.Scale, self.leadingZeros * DIGIT_W, countSize.Y.Scale, countSize.Y.Offset)
+		else countSize
+
+	local slot = if touch then GUN_VIEW_TOUCH else GUN_VIEW
+	if fitted then
+		local across = math.clamp(math.floor(self:gunRoom()), GUN_VIEW_TOUCH.Y, GUN_VIEW_TOUCH.X)
+		slot = Vector2.new(across, GUN_VIEW_TOUCH.Y)
+	end
+	-- Should the count still take more than reckoned, the gun's slot gives
+	-- way, rather than the box reaching past the bar
+	local icon = box:FindFirstChild("IconLabel")
+	if icon then
+		local flex = icon:FindFirstChildOfClass("UIFlexItem")
+		if fitted and not flex then
+			flex = Instance.new("UIFlexItem")
+			flex.Parent = icon
+		end
+		if flex then
+			flex.FlexMode = if fitted then Enum.UIFlexMode.Shrink else Enum.UIFlexMode.None
+		end
+	end
+	if self.slot ~= slot then
+		self.slot = slot
+		showGun(self.blasterGui, self.blaster, slot)
+	end
+
+	if touch then
+		local scale = math.max(self.blasterGui.UIScale.Scale, 0.1)
+		local reach = rimReach(box, scale)
+		local size = Vector2.new(BOX_W_TOUCH, GUN_VIEW_TOUCH.Y + 2 * BOX_PAD_TOUCH) * scale
+			+ Vector2.new(2 * reach, 2 * reach)
+		if playerGui:GetAttribute(AMMO_SIZE_TOUCH) ~= size then
+			playerGui:SetAttribute(AMMO_SIZE_TOUCH, size)
+		end
+	end
 end
 
 function GuiController:updateAlignment()
@@ -455,10 +598,12 @@ function GuiController:updateAlignment()
 		-- (AmmoBoxCornerTouch), checked once drawn (settle)
 		local corner = playerGui:GetAttribute(AMMO_CORNER_TOUCH)
 		if typeof(corner) == "Vector2" then
+			self:shapeBox(true)
 			self.settling = 0
 			self:placeBoxLeft(corner)
 			return
 		end
+		self:shapeBox(false)
 		-- Align the blaster UI to the center of the screen, since the touch controls cover the bottom right corner
 		self.blasterGui.Blaster.AnchorPoint = Vector2.new(0.5, 1)
 		-- Slight vertical offset to account for the backpack UI
@@ -467,6 +612,7 @@ function GuiController:updateAlignment()
 		-- In the bottom right corner, standing on the HUD's player card there:
 		-- its corner on the spot GameHud names (AmmoBoxCorner), checked once
 		-- drawn (settle)
+		self:shapeBox(false)
 		self.settling = 0
 		local corner = playerGui:GetAttribute(AMMO_CORNER)
 		if typeof(corner) == "Vector2" then

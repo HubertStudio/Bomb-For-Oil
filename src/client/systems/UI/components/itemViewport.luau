@@ -20,6 +20,16 @@ local gunSkin = shared("gunSkin")
 -- shown. Only that: every gun, bomb and totem there is would be most of the
 -- download for things never shown here.
 local equippedItems = shared("equippedItems")
+-- Every item's still picture (itemIcons, made from these very views): the
+-- hotbar and the blaster's box show those (itemViewport.still) rather than a
+-- live view. Any ViewportFrame on screen costs the GPU about 2 ms a frame
+-- however little is in it (measured 12-09), so live views are for the shops.
+local itemIcons = shared("itemIcons")
+local TweenService = game:GetService("TweenService")
+-- A still picture's quick pop where a view would turn (flourish): how much
+-- bigger it starts, and over how many seconds it settles back
+local POP_SCALE = 1.15
+local POP_TIME = 0.3
 
 -- The gun shown in each card of the list: the viewport camera's field of
 -- view, how much room is left round the gun (1 is a tight fit), and how far
@@ -79,6 +89,12 @@ local function show(card: GuiObject, asset: Instance?, front: Vector3?)
 	if not model:FindFirstChildWhichIsA("BasePart", true) then
 		model:Destroy()
 		return
+	end
+
+	-- A still picture shown there before (itemViewport.still) goes
+	local still = card:FindFirstChild("ItemStill", true)
+	if still then
+		still:Destroy()
 	end
 
 	local viewport = card:FindFirstChildWhichIsA("ViewportFrame", true)
@@ -322,9 +338,77 @@ function itemViewport.flourish(card: GuiObject)
 	end
 end
 
+--[=[
+	`tool`'s still picture (itemIcons) in `card`, where it has one: over the
+	card's Icon, blanked under it, or in place of the view it had. `crop`
+	fills the card with the item alone rather than its whole square (the
+	blaster's box). A gun shows as it comes, not in a skin the server put on
+	it. False where there is no picture, the card left as it was.
+]=]
+function itemViewport.still(card: GuiObject, tool: Instance, crop: boolean?): boolean
+	local entry = itemIcons[tool.Name]
+	if not (entry and entry.Id ~= "") then
+		return false
+	end
+	local view = card:FindFirstChild("ItemView", true)
+	local holder = (view and view.Parent) or card:FindFirstChild("Icon", true) or card
+	if not holder:IsA("GuiObject") then
+		return false
+	end
+	release(card)
+	if view then
+		view:Destroy()
+	end
+
+	local still = holder:FindFirstChild("ItemStill")
+	if not still then
+		still = Instance.new("ImageLabel")
+		still.Name = "ItemStill"
+		still.BackgroundTransparency = 1
+		still.AnchorPoint = Vector2.new(0.5, 0.5)
+		still.Position = UDim2.fromScale(0.5, 0.5)
+		still.Size = UDim2.fromScale(1, 1)
+		still.ScaleType = Enum.ScaleType.Fit
+		still.ZIndex = holder.ZIndex + 1
+		Instance.new("UIScale").Parent = still
+		still.Parent = holder
+	end
+	still.Image = entry.Id
+	if crop then
+		still.ImageRectOffset = Vector2.new(entry.Rect[1], entry.Rect[2])
+		still.ImageRectSize = Vector2.new(entry.Rect[3], entry.Rect[4])
+	else
+		still.ImageRectOffset = Vector2.zero
+		still.ImageRectSize = Vector2.zero
+	end
+	if holder:IsA("ImageLabel") or holder:IsA("ImageButton") then
+		holder.ImageTransparency = 1
+	end
+
+	-- Taken up (flourish): a quick pop rather than a turn
+	local scale = still:FindFirstChildOfClass("UIScale")
+	running[card] = {
+		flourish = function()
+			scale.Scale = POP_SCALE
+			TweenService:Create(scale, TweenInfo.new(POP_TIME, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+				Scale = 1,
+			}):Play()
+		end,
+	}
+	return true
+end
+
 -- Takes `card`'s model away again, its icon shown as it was
 function itemViewport.clear(card: GuiObject)
 	release(card)
+	local still = card:FindFirstChild("ItemStill", true)
+	if still then
+		local icon = still.Parent
+		still:Destroy()
+		if icon and (icon:IsA("ImageLabel") or icon:IsA("ImageButton")) then
+			icon.ImageTransparency = 0
+		end
+	end
 	local viewport = card:FindFirstChild("ItemView", true)
 	if viewport then
 		local icon = viewport.Parent

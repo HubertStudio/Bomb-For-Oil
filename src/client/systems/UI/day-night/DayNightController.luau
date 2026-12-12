@@ -1,52 +1,57 @@
 --!nonstrict
 
 --[=[
-	The world bar (GameHud.World), and the button that switches between day
-	and night.
+	The world bar (GameHud.World), and the START NIGHT button.
 
-	  Day            the sun, "DAY", the bar full and gold, and the wave the
-	                 next night starts at, "Next Wave: 6"
-	  Transitioning  the moon or sun coming, "DUSK" or "DAWN", the bar going
-	                 out over the server's fade
-	  Night          the moon, and the wave:
-	                   coming out, or fighting -- what is left of it to kill,
-	                   "WAVE 3", "42 zombies left", the bar red and draining
-	                   wiped out -- the wait for the next one, "WAVE 4",
-	                   "Next wave in 7s", the bar filling blue
+	  Day            the day's clock (the user, 12-11: the cutscene place's
+	                 60-second timer, used here): an hourglass, "NIGHT IN"
+	                 and the time left big, "2:47", the bar gold and draining
+	                 -- red, the time beating each second, for its last
+	                 HURRY_SECONDS. The night comes by itself when it runs out
+	                 (GameplayService: NightAt), or sooner by START NIGHT
+	  Transitioning  "DUSK" or "DAWN", the bar going out over the server's fade
+	  Night          "NIGHT 2", and its waves as milestones along the bar (the
+	                 user, 12-11: "each night is 5 waves. and the top ui should
+	                 show it as milestone for each wave"): the bar fills through
+	                 the night, each wave's stretch as its zombies are killed;
+	                 each wave's node is ticked once it is behind, the one on
+	                 the field ringed in gold, the last the sun -- Day comes by
+	                 itself once it is wiped out -- and a boss's a skull. Over
+	                 the bar what is left of the wave, "Wave 7 · 12 left", or
+	                 the wait for the next, "Wave 8 in 4s".
 
-	Under the bar, one button and the N key: by day START NIGHT (wood), which
-	starts the night; by night START DAY (gold), which calls Day -- it comes
-	once the wave on the field is wiped out -- and, Day called, CANCEL DAY
-	(red), which takes it back (the user, 11-12: "cancel this decision and
-	stay night"; the server takes a second press as that). Only through the
-	fade between the two is there no button, and the key does nothing. The
-	key works from first person too, where the mouse is held in the middle of
-	the screen.
-
-	Day called (DayRequested: by this player or another) puts SKIP WAVE away
-	-- the night is ending, not moving on -- and AUTO-SKIP off with it; and
-	AUTO-SKIP put on calls Day off again, as CANCEL DAY would (the user,
-	11-12): the two never stand together.
+	Under the bar by day, one button and the N key: START NIGHT (wood), which
+	brings the night now rather than when the day's clock runs out (the user,
+	12-11: "i want to let the user to be able to start night tho earlier"). By
+	night there is none: the night is its waves, and Day follows the last.
+	Through the fade between the two there is no button, and the key does
+	nothing. The key works from first person too, where the mouse is held in
+	the middle of the screen.
 
 	AUTO-SKIP, the switch at the foot of the buttons, flipped by a click or the
-	L key, presses SKIP WAVE for this player whenever
-	it would say SKIP WAVE -- the wave all out, its cooldown up, not too many
-	alive, the boss not in the way -- and only then, at most once every
-	AUTO_SKIP_EVERY seconds, without a word should the server say no. Off to
-	begin with (the user, 11-12: the mock's AUTO-SKIP, "make it work"). While
-	it is on, a line under it counts down to the wave it will bring, "Next wave
-	in 5s" (the user, 11-16), and says nothing while it will not bring one on
-	its own (autoSkipAt).
+	L key, is one switch for the whole server (the user, 12-07: "replicate the
+	state of the auto skip button to all clients, they all see the same
+	thing"): whoever flips it flips it for everyone, and every player's shows
+	the server's AutoSkip. While it is on the server brings the next wave
+	whenever SKIP WAVE would -- the wave all out, its cooldown up, not too many
+	alive, the boss not in the way, not the night's last -- for as long as
+	anyone is alive. Off to begin with (the user, 11-12: the mock's AUTO-SKIP,
+	"make it work"). While it is on, a line under it counts down to the wave it
+	will bring, "Next wave in 5s" (the user, 11-16), and says nothing while it
+	will not bring one on its own (autoSkipAt).
 
 	SKIP WAVE (and the K key) shows by night once the wave is all out and
 	WaveConfig.SkipCooldown seconds have gone by since it started: the next
-	wave comes then and there, on top of what is left of this one. With the
-	boss alive it still skips, up to the wave that would bring the next boss:
-	there the button stays, asking for this one dead first.
+	wave comes then and there, on top of what is left of this one. Never on
+	the night's last wave (the user, 12-11: "you can still skip wave, but not
+	the last one"): Day comes after that one. With the boss alive it still
+	skips, up to the wave that would bring the next boss: there the button
+	stays, asking for this one dead first.
 
 	All of it is read off what the server keeps on the workspace -- DayNight,
-	Wave, WaveState, WaveSize, ZombiesLeft, NextWaveAt, SkipWaveAt, BossAlive,
-	DayRequested -- so a player joining mid-night sees the night as it is.
+	NightAt, Wave, NightLastWave, NextWave, WaveState, WaveSize, ZombiesLeft,
+	NextWaveAt, SkipWaveAt, BossAlive, AutoSkip -- so a player joining mid-night
+	sees the night as it is.
 ]=]
 
 local UserInputService = game:GetService("UserInputService")
@@ -65,6 +70,7 @@ local ns = Net.Client("Gameplay")
 local stateChanged = ns:Event("StateChanged")
 local requestSwitch = ns:Rpc("RequestDayNight")
 local requestSkip = ns:Rpc("SkipWave")
+local requestAutoSkip = ns:Rpc("SetAutoSkip")
 
 -- The key that presses the button
 local SWITCH_KEY = Enum.KeyCode.N
@@ -80,9 +86,11 @@ local BOSS_EVERY = math.max(1, math.floor(WaveConfig.BossEvery or 1))
 -- skipped (NPCService)
 local SPAWN_SECONDS = math.max(1, math.floor(WaveConfig.SpawnSeconds or 10))
 local SKIP_COOLDOWN = math.max(0, WaveConfig.SkipCooldown or 15)
+-- How many waves a night is, and how long a day lasts: the server's own
+-- (DayNightConfig)
+local WAVES_PER_NIGHT = math.max(1, math.floor(DayNightConfig.wavesPerNight or 5))
+local DAY_LENGTH = math.max(1, DayNightConfig.dayLength or 180)
 
--- The least time between two skips AUTO-SKIP asks for, seconds
-local AUTO_SKIP_EVERY = 2
 -- Longest a skip asked for holds the button, seconds: it is settled by
 -- whichever comes first -- the wave moving on (it went through), the
 -- server's answer, or this. The answer does not always arrive, and waiting
@@ -91,12 +99,17 @@ local AUTO_SKIP_EVERY = 2
 -- nothing happens, it also breaks autoskip").
 local SKIP_SETTLE = 3
 
--- Seconds the day bar takes to fill in as Day comes
+-- Seconds the day bar takes to fill in as Day comes, when there is no day's
+-- clock to count down (the run lost)
 local DAY_FILL_TIME = 1
 -- How often the countdown to the next wave is written, in seconds. Silent:
 -- the wait is five seconds, and its last ones ticking out loud landed on the
 -- wave-cleared jingle (AlertsController)
 local COUNTDOWN_TICK = 0.2
+-- The day's clock: written this often, and red, beating each second, for its
+-- last this many seconds
+local CLOCK_TICK = 0.1
+local HURRY_SECONDS = 10
 -- The button pulled, heard by whoever pulled it the moment they do
 -- (InstantSound, fetched ahead in onStart), and how soon it may be again
 local LEVER_SOUND = "Lever"
@@ -107,89 +120,95 @@ local BAR = GameHud.BarColors
 
 local DayNightController = {}
 
--- Whether the button is between its two sides: the fade (or no day or
--- night yet at all)
-local function between(): boolean
-	local state = workspace:GetAttribute("DayNight")
-	return state ~= "Day" and state ~= "Night"
+-- The night a wave belongs to: night 1 is waves 1 to WAVES_PER_NIGHT
+local function nightOf(wave: number): number
+	return math.max(1, math.ceil(wave / WAVES_PER_NIGHT))
+end
+
+-- The wave the next night starts with (NPCService: NextWave), after a Rebuild
+-- the one the tank fell to, again
+local function nextWave(): number
+	local wave = tonumber(workspace:GetAttribute("Wave")) or 0
+	return tonumber(workspace:GetAttribute("NextWave")) or wave + 1
 end
 
 --[=[
-	The button under the bar: what it says and does, as the state is now. By
-	day START NIGHT, in wood; by night START DAY, in gold -- or CANCEL DAY, in
-	red, once Day is called, to take it back. Through the fade, none.
+	The night's waves, its first and its last: the last the server's
+	(NightLastWave), or -- before that has come through for a new night -- the
+	end of the block of WAVES_PER_NIGHT the wave on the field is in.
+]=]
+local function nightWaves(): (number, number)
+	local wave = tonumber(workspace:GetAttribute("Wave")) or 0
+	local last = tonumber(workspace:GetAttribute("NightLastWave"))
+	if not last or wave > last then
+		last = nightOf(wave) * WAVES_PER_NIGHT
+	end
+	return last - WAVES_PER_NIGHT + 1, last
+end
+
+-- Whether the wave on the field is the night's last: no skipping it, and Day
+-- comes once it is wiped out
+local function lastWave(): boolean
+	local wave = tonumber(workspace:GetAttribute("Wave")) or 0
+	local _, last = nightWaves()
+	return wave >= last
+end
+
+-- Whether the night was won: its last wave on the field and wiped out (the
+-- server leaves it Fighting, none left, until the sun is up). A night lost
+-- has had its wave put away (NPCService:StopNight) before any Rebuild.
+local function nightWon(): boolean
+	return lastWave()
+		and workspace:GetAttribute("WaveState") == "Fighting"
+		and tonumber(workspace:GetAttribute("ZombiesLeft")) == 0
+end
+
+-- A time left as the clock shows it, "2:47"
+local function clock(seconds: number): string
+	local whole = math.max(0, math.ceil(seconds))
+	return ("%d:%02d"):format(whole // 60, whole % 60)
+end
+
+--[=[
+	The button under the bar: START NIGHT, in wood, by day; none by night (the
+	night is its waves) or through the fade.
 ]=]
 function DayNightController:_refreshButtons()
 	local main = self._hud.World.Main
-	local state = workspace:GetAttribute("DayNight")
-
-	if state == nil or between() then
-		self._buttonFor = nil
+	if workspace:GetAttribute("DayNight") ~= "Day" then
 		main.setVisible(false)
 		return
 	end
-	if state == "Day" then
-		main.setText("START NIGHT")
-		main.setStyle("Dark")
-		main.setIcon("moon")
-	elseif workspace:GetAttribute("DayRequested") == true then
-		-- Day called, and waited for: the same button calls it off
-		main.setText("CANCEL DAY")
-		main.setStyle("Red")
-		main.setIcon("moon")
-	else
-		main.setText("START DAY")
-		main.setStyle("Gold")
-		main.setIcon("sun")
-	end
-	self._buttonFor = state
+	main.setText("START NIGHT")
+	main.setStyle("Dark")
+	main.setIcon("moon")
 	main.setVisible(true)
 end
 
 --[=[
-	Presses the button: one request at a time, and never from the respawn
-	screen, before the game is under way, or through the fade (no button
-	there, so no key either). `from` is the state the pressed button belongs
-	to -- START NIGHT works by day, START DAY and CANCEL DAY by night -- and
-	nil for the key, which works in either.
-
-	By day the button goes the moment it is pressed rather than when the
+	Presses START NIGHT: one request at a time, and only by day -- never from
+	the respawn screen, before the game is under way, by night or through the
+	fade. The button goes the moment it is pressed rather than when the
 	server's answer has come round -- the fade follows -- back only if the
-	server says no. By night it stays, turning to CANCEL DAY or back to START
-	DAY as the server's DayRequested does.
+	server says no.
 ]=]
-function DayNightController:_press(from: string?)
+function DayNightController:_press()
 	if self._pressing or isLocalPlayerDead() then
 		return
 	end
-	local state = workspace:GetAttribute("DayNight")
-	if state ~= "Day" and state ~= "Night" then
+	if workspace:GetAttribute("DayNight") ~= "Day" then
 		return
-	end
-	if between() then
-		return
-	end
-	if from and from ~= state then
-		return
-	end
-	-- Calling Day ends the skipping: AUTO-SKIP goes off now, not once the
-	-- server has said so (and stays off when Day is called off again)
-	if state == "Night" and workspace:GetAttribute("DayRequested") ~= true then
-		self:_setAutoSkip(false)
 	end
 
 	self._pressing = true
-	if state == "Day" then
-		self._buttonFor = nil
-		self._hud.World.Main.setVisible(false)
-	end
+	self._hud.World.Main.setVisible(false)
 	InstantSound.play(LEVER_SOUND, { gap = LEVER_SOUND_GAP })
 	requestSwitch
 		:Request()
 		:andThen(function(ok)
 			self._pressing = false
 			if not ok then
-				notifyError("You can't switch between day and night right now!")
+				notifyError("You can't start the night right now!")
 				self:_refreshButtons()
 			end
 		end)
@@ -216,14 +235,15 @@ local function bossBlocksSkip(): boolean
 end
 
 -- Whether the wave on the field can be skipped, as far as its timing goes: by
--- night, all of it out, and its cooldown up. Too many zombies alive still
--- stops it (MAX_ALIVE_FOR_SKIP).
+-- night, not the night's last, all of it out, and its cooldown up. Too many
+-- zombies alive still stops it (MAX_ALIVE_FOR_SKIP).
 local function skippable(): boolean
 	if workspace:GetAttribute("DayNight") ~= "Night" then
 		return false
 	end
-	-- Day called: the night is ending, not moving on to its next wave
-	if workspace:GetAttribute("DayRequested") == true then
+	-- The night's last wave: nothing after it to skip to (the server has no
+	-- SkipWaveAt for it either)
+	if lastWave() then
 		return false
 	end
 	local state = workspace:GetAttribute("WaveState")
@@ -240,14 +260,13 @@ end
 	of it is out -- its last share comes out SPAWN_SECONDS - 1 seconds after it
 	started, which was SKIP_COOLDOWN before its skip opened (NPCService) -- and
 	in the wait after one is wiped out, the wait's own end comes first if it
-	is sooner. Nil while it will not bring one on its own: by day, with Day
-	called, dead, too many alive, or the boss in the way.
+	is sooner. Nil while it will not bring one on its own: by day, on the
+	night's last wave, too many alive, or the boss in the way. The same for
+	every player, dead or alive: the server brings it, for as long as anyone
+	is alive.
 ]=]
 local function autoSkipAt(): number?
-	if workspace:GetAttribute("DayNight") ~= "Night" or workspace:GetAttribute("DayRequested") == true then
-		return nil
-	end
-	if isLocalPlayerDead() then
+	if workspace:GetAttribute("DayNight") ~= "Night" or lastWave() then
 		return nil
 	end
 	local skipAt = tonumber(workspace:GetAttribute("SkipWaveAt"))
@@ -294,7 +313,6 @@ function DayNightController:_refreshSkip()
 			skip.setText("SKIP WAVE")
 			skip.setStyle("Teal")
 			skip.setIcon("g_play")
-			self:_autoSkipNow()
 		end
 		return
 	end
@@ -313,36 +331,39 @@ function DayNightController:_refreshSkip()
 end
 
 --[=[
-	AUTO-SKIP's press, for the player, now SKIP WAVE would say so -- at most
-	once every AUTO_SKIP_EVERY, and never over one still being asked for.
-	Tried as the button is redrawn, and on the countdown's own clock as well:
-	one that went nowhere is tried again even with nothing on the field
-	changing to redraw it (the last zombies walking in, the wait between
-	waves).
+	AUTO-SKIP as the switch shows it: the server's, the same for everyone
+	(AutoSkip), with the countdown under it while it is on.
 ]=]
-function DayNightController:_autoSkipNow()
-	if not self._autoSkip or self._skipping then
+function DayNightController:_showAutoSkip()
+	local on = workspace:GetAttribute("AutoSkip") == true
+	if self._autoSkip == on then
 		return
 	end
-	if not skippable() or bossBlocksSkip() or alive() >= MAX_ALIVE_FOR_SKIP then
-		return
-	end
-	if os.clock() - (self._autoSkippedAt or -math.huge) < AUTO_SKIP_EVERY then
-		return
-	end
-	self._autoSkippedAt = os.clock()
-	self:_skip(true)
-end
-
--- AUTO-SKIP on or off, and the switch showing it; a skip had at once if on
-function DayNightController:_setAutoSkip(on: boolean)
 	self._autoSkip = on
-	self._autoSkippedAt = nil
 	self._hud.World.AutoSkip.setOn(on)
 	self:_runAutoSkipCountdown()
-	if on then
-		self:_refreshSkip()
+end
+
+--[=[
+	Flips AUTO-SKIP, for everyone: asks the server for the other side of what
+	the switch shows, and the switch turns once the server's AutoSkip does,
+	on every player's screen at once. Never from the respawn screen, as the
+	other buttons; told should the server say no.
+]=]
+function DayNightController:_flipAutoSkip()
+	if isLocalPlayerDead() then
+		return
 	end
+	requestAutoSkip
+		:Request(not self._autoSkip)
+		:andThen(function(ok)
+			if not ok then
+				notifyError("You can't change auto-skip right now!")
+			end
+		end)
+		:catch(function(problem)
+			warn(("[DayNight] AUTO-SKIP not flipped: %s"):format(tostring(problem)))
+		end)
 end
 
 --[=[
@@ -363,7 +384,6 @@ function DayNightController:_runAutoSkipCountdown()
 			local at = autoSkipAt()
 			local left = if at then math.ceil(at - workspace:GetServerTimeNow()) else 0
 			autoSkip.setCountdown(if left > 0 then ("Next wave in %ds"):format(left) else nil)
-			self:_autoSkipNow()
 			task.wait(COUNTDOWN_TICK)
 		end
 	end)
@@ -371,7 +391,6 @@ end
 
 --[=[
 	Presses SkipWave: one request at a time, and only while it is showing.
-	`quiet` for AUTO-SKIP's: nothing said when it cannot be.
 
 	Settled by whichever comes first (SKIP_SETTLE): the wave moving on -- it
 	went through, whatever became of the answer -- the answer, or the time
@@ -380,20 +399,16 @@ end
 	player who pressed it, and written to the output once a wave, with the
 	wave as it stood -- what to go on, should a press still go nowhere.
 ]=]
-function DayNightController:_skip(quiet: boolean?)
+function DayNightController:_skip()
 	if self._skipping or isLocalPlayerDead() or not skippable() then
 		return
 	end
 	if bossBlocksSkip() then
-		if not quiet then
-			notifyError("Kill the boss before skipping!")
-		end
+		notifyError("Kill the boss before skipping!")
 		return
 	end
 	if alive() >= MAX_ALIVE_FOR_SKIP then
-		if not quiet then
-			notifyError("Too many zombies on the map! Kill some before skipping.")
-		end
+		notifyError("Too many zombies on the map! Kill some before skipping.")
 		return
 	end
 
@@ -427,7 +442,7 @@ function DayNightController:_skip(quiet: boolean?)
 				)
 			)
 		end
-		if told and not quiet then
+		if told then
 			notifyError("You can't skip this wave right now!")
 		end
 	end
@@ -450,9 +465,10 @@ function DayNightController:_skip(quiet: boolean?)
 end
 
 --[=[
-	The bar, the title and the status by the wave: what is left of it to kill
-	while it is out, or the wait for the next one once it is wiped out.
-	Nothing to do by day or mid-fade, which _refreshState covers.
+	By night: "NIGHT 2", its waves as milestones along the bar -- the bar full
+	as far as the waves behind, and as much of the wave on the field as is
+	killed -- and over the bar what is left of the wave, or the wait for the
+	next. Nothing to do by day or mid-fade, which _refreshState covers.
 ]=]
 function DayNightController:_refreshWave()
 	if workspace:GetAttribute("DayNight") ~= "Night" then
@@ -462,92 +478,128 @@ function DayNightController:_refreshWave()
 
 	local world = self._hud.World
 	local wave = tonumber(workspace:GetAttribute("Wave")) or 0
+	local state = workspace:GetAttribute("WaveState")
 	local boss = workspace:GetAttribute("BossAlive") == true
+	local size = tonumber(workspace:GetAttribute("WaveSize")) or 0
+	local left = tonumber(workspace:GetAttribute("ZombiesLeft")) or 0
+	local first, last = nightWaves()
 
-	if workspace:GetAttribute("WaveState") == "Waiting" then
-		local at = tonumber(workspace:GetAttribute("NextWaveAt"))
-		if not at then
-			return
+	world.setTimer(nil)
+	world.setTitle(("NIGHT %d"):format(nightOf(last)))
+
+	-- Where the night is: the wave on the field's node, whether it is wiped
+	-- out (waiting for the next, or the night's last with none left), and the
+	-- share of it killed. ZombiesLeft counts those still to come out too, so
+	-- the share grows from the wave's start.
+	local index = math.clamp(wave - first + 1, 1, WAVES_PER_NIGHT)
+	local cleared = wave >= first and (state == "Waiting" or (state == "Fighting" and left <= 0))
+	local killed = 0
+	if cleared then
+		killed = 1
+	elseif wave >= first and size > 0 and (state == "Spawning" or state == "Fighting") then
+		killed = math.clamp(1 - left / size, 0, 1)
+	end
+	local bosses = {}
+	for k = 1, WAVES_PER_NIGHT do
+		if (first + k - 1) % BOSS_EVERY == 0 then
+			bosses[k] = true
 		end
+	end
+	world.setProgressColors(BAR.Night)
+	world.setProgress((index - 1 + killed) / WAVES_PER_NIGHT)
+	-- Between waves the one coming is ringed, its wait over the bar
+	world.setMilestones({
+		first = first,
+		count = WAVES_PER_NIGHT,
+		current = if cleared then math.min(index + 1, WAVES_PER_NIGHT) else index,
+		done = if cleared then index else index - 1,
+		bosses = bosses,
+	})
 
-		-- The bar fills over the wait, once from where it was; only a new wait
-		-- starts it over
-		if self._countdownAt ~= at then
+	if state == "Waiting" then
+		local at = tonumber(workspace:GetAttribute("NextWaveAt"))
+		if at and self._countdownAt ~= at then
 			self._countdownAt = at
-			local remaining = math.max(at - workspace:GetServerTimeNow(), 0)
-			world.setTitle(("WAVE %d"):format(wave + 1))
-			world.setProgressColors(BAR.Wait)
-			world.setProgress(0, true)
-			world.setProgress(1, false, remaining)
-
-			-- Ticks the status down to the wave. Day asked for in the wait comes
-			-- at once, so there is never a "then Day" to add here.
+			-- Ticks the status down to the next wave
 			task.spawn(function()
 				while self._countdownAt == at do
-					local left = math.max(math.ceil(at - workspace:GetServerTimeNow()), 0)
-					world.setStatus(("Next wave in %ds"):format(left), C.Blue)
+					local seconds = math.max(math.ceil(at - workspace:GetServerTimeNow()), 0)
+					world.setStatus(("Wave %d in %ds"):format(wave + 1, seconds), C.Blue)
 					task.wait(COUNTDOWN_TICK)
 				end
 			end)
 		end
 		return
 	end
-
-	-- Out, or coming out: the bar is what is left of it to kill
 	self._countdownAt = nil
-	local size = tonumber(workspace:GetAttribute("WaveSize")) or 0
-	local left = tonumber(workspace:GetAttribute("ZombiesLeft")) or 0
-	local share = if size > 0 then math.clamp(left / size, 0, 1) else 0
-	world.setProgressColors(BAR.Night)
-	world.setProgress(share)
 
-	if wave > 0 then
-		world.setTitle(("WAVE %d"):format(wave))
-		local dayNext = workspace:GetAttribute("DayRequested") == true
-		local words = if left == 1 then "1 zombie left" else ("%d zombies left"):format(left)
-		-- Short enough for the bar with the boss or Day on the way too
-		if boss or dayNext then
-			words = ("%d left"):format(left)
-		end
-		if boss then
-			words = "Boss! " .. words
-		end
-		if dayNext then
-			words ..= " · Day next"
-		end
-		world.setStatus(words, if boss then C.Red else C.Body)
-	else
-		world.setTitle("NIGHT")
+	if wave < first or state == nil then
 		world.setStatus("They are coming...", C.Muted)
+	elseif cleared and wave >= last then
+		-- The night's last wiped out: Day is on its way
+		world.setStatus("Night survived!", C.Gold)
+	elseif boss then
+		world.setStatus(("Boss! %d left"):format(left), C.Red)
+	else
+		world.setStatus(("Wave %d · %d left"):format(wave, left), C.Body)
 	end
 end
 
 --[=[
-	By day, the line over the bar: the wave the next night starts at, the one
-	after where the last night was left (the user, 11-20: "write wave on
-	daytime ui ... so the player knows at which wave he left the night ... of
-	next wave or something") -- the server carries the count on through the
-	day (NPCService: Wave stays the last there was). The first day, before any
-	night, as it was.
-
-	Which wave that is comes from the server too (NextWave): after a Rebuild
-	it is the one the tank fell to, again (the user, 11-21: "wave 2 killed my
-	tank ... i shouldve been wave 2 again"), which the last wave alone cannot
-	tell from one beaten.
+	By day, the day's clock (the user, 12-11): the time left until the night
+	comes by itself (NightAt, the server's), big at the right of the tile with
+	an hourglass and "NIGHT IN" (no number: the user, 12-11) -- 2:47; the bar
+	gold, draining to the night; red, the time beating each second, for its
+	last HURRY_SECONDS. A touch screen's plate the same, in the middle of the
+	top (the user, 12-11). Held at 0:00 until the server brings the night. Without
+	a clock -- the run lost -- the day as it was: DAY, the next night's first
+	wave, the bar full.
 ]=]
-function DayNightController:_refreshDayStatus()
+function DayNightController:_refreshDay()
+	self._dayTicket = (self._dayTicket or 0) + 1
+	local ticket = self._dayTicket
 	if workspace:GetAttribute("DayNight") ~= "Day" then
 		return
 	end
 	local world = self._hud.World
-	local wave = tonumber(workspace:GetAttribute("Wave")) or 0
-	if wave > 0 then
-		-- (the user, 11-20: "Next Wave:X instead of next night:wave x")
-		local nextWave = tonumber(workspace:GetAttribute("NextWave")) or wave + 1
-		world.setStatus(("Next Wave: %d"):format(nextWave), C.Body)
-	else
-		world.setStatus("Prepare for the night", C.Muted)
+	world.setMilestones(nil)
+
+	local at = tonumber(workspace:GetAttribute("NightAt"))
+	if not at then
+		world.setTimer(nil)
+		world.setTitle("DAY")
+		local wave = tonumber(workspace:GetAttribute("Wave")) or 0
+		if wave > 0 then
+			world.setStatus(("Next Wave: %d"):format(nextWave()), C.Body)
+		else
+			world.setStatus("Prepare for the night", C.Muted)
+		end
+		world.setProgressColors(BAR.Day)
+		world.setProgress(0, true)
+		world.setProgress(1, false, DAY_FILL_TIME)
+		return
 	end
+
+	local remaining = at - workspace:GetServerTimeNow()
+	local hurried = remaining <= HURRY_SECONDS
+	world.setProgressColors(if hurried then BAR.Night else BAR.Day)
+	world.setProgress(math.clamp(remaining / DAY_LENGTH, 0, 1), true)
+	world.setProgress(0, false, math.max(remaining, 0))
+	task.spawn(function()
+		while self._dayTicket == ticket do
+			local left = at - workspace:GetServerTimeNow()
+			local hurry = left <= HURRY_SECONDS
+			if hurry and not hurried then
+				hurried = true
+				world.setProgressColors(BAR.Night)
+			end
+			world.setTimer(clock(left), hurry, "NIGHT IN")
+			if left <= 0 then
+				return
+			end
+			task.wait(CLOCK_TICK)
+		end
+	end)
 end
 
 --[=[
@@ -568,7 +620,28 @@ function DayNightController:_refreshState()
 
 	if state == "Transitioning" then
 		self._countdownAt = nil
+		self._dayTicket = (self._dayTicket or 0) + 1
+		world.setTimer(nil)
 		local next = workspace:GetAttribute("DayNightNext")
+		if next == "Day" and nightWon() then
+			-- The night's last wave wiped out: every milestone ticked and the
+			-- bar full, in gold, as the sun comes up
+			local first = nightWaves()
+			world.setTitle("DAWN")
+			world.setStatus("Night survived!", C.Gold)
+			world.setProgressColors(BAR.Gold)
+			world.setProgress(1)
+			world.setMilestones({
+				first = first,
+				count = WAVES_PER_NIGHT,
+				current = WAVES_PER_NIGHT,
+				done = WAVES_PER_NIGHT,
+				bosses = {},
+			})
+			self:_refreshButtons()
+			return
+		end
+		world.setMilestones(nil)
 		world.setTitle(if next == "Night" then "DUSK" else "DAWN")
 		world.setStatus(if next == "Night" then "Night is falling..." else "The sun is rising...", C.Muted)
 		world.setProgressColors(BAR.Dusk)
@@ -578,13 +651,9 @@ function DayNightController:_refreshState()
 	end
 
 	if state == "Day" then
-		-- Here for as long as the players want it: full, not counting down
-		world.setTitle("DAY")
-		self:_refreshDayStatus()
-		world.setProgressColors(BAR.Day)
-		world.setProgress(0, true)
-		world.setProgress(1, false, DAY_FILL_TIME)
+		self:_refreshDay()
 	elseif state == "Night" then
+		self._dayTicket = (self._dayTicket or 0) + 1
 		self:_refreshWave()
 	end
 	self:_refreshButtons()
@@ -596,28 +665,22 @@ function DayNightController:onStart()
 	self._hud = GameHud.get()
 	local world = self._hud.World
 
-	-- START NIGHT by day, START DAY by night: whichever it says now
+	-- START NIGHT, by day
 	world.Main.Button.Activated:Connect(function()
-		self:_press(self._buttonFor)
+		self:_press()
 	end)
 	world.Skip.Button.Activated:Connect(function()
 		self:_skip()
 	end)
-	-- AUTO-SKIP: off to begin with; flipped, and if a skip can be had now, had.
-	-- Off again whenever Day is called, by anyone; and put on while Day is
-	-- called, it calls Day off (CANCEL DAY's press), so the night goes on.
-	self:_setAutoSkip(false)
+	-- AUTO-SKIP: the server's, one switch for everyone (AutoSkip). Off to
+	-- begin with. Flipped here, it is asked for, and shows once the server
+	-- has it.
+	self:_showAutoSkip()
 	world.AutoSkip.onToggle(function()
-		local on = not self._autoSkip
-		self:_setAutoSkip(on)
-		if on and workspace:GetAttribute("DayNight") == "Night" and workspace:GetAttribute("DayRequested") == true then
-			self:_press("Night")
-		end
+		self:_flipAutoSkip()
 	end)
-	workspace:GetAttributeChangedSignal("DayRequested"):Connect(function()
-		if workspace:GetAttribute("DayRequested") == true then
-			self:_setAutoSkip(false)
-		end
+	workspace:GetAttributeChangedSignal("AutoSkip"):Connect(function()
+		self:_showAutoSkip()
 	end)
 
 	UserInputService.InputBegan:Connect(function(input, processed)
@@ -643,7 +706,7 @@ function DayNightController:onStart()
 		end
 	end)
 
-	for _, attribute in { "DayNight", "WaveState", "SkipWaveAt", "ZombiesLeft", "BossAlive", "Wave", "DayRequested" } do
+	for _, attribute in { "DayNight", "WaveState", "SkipWaveAt", "ZombiesLeft", "BossAlive", "Wave", "NightLastWave" } do
 		workspace:GetAttributeChangedSignal(attribute):Connect(function()
 			self:_refreshSkip()
 		end)
@@ -660,19 +723,21 @@ function DayNightController:onStart()
 	workspace:GetAttributeChangedSignal("DayNight"):Connect(function()
 		self:_refreshState()
 	end)
-	for _, attribute in { "Wave", "WaveState", "WaveSize", "ZombiesLeft", "NextWaveAt", "BossAlive" } do
+	for _, attribute in { "Wave", "WaveState", "WaveSize", "ZombiesLeft", "NextWaveAt", "BossAlive", "NightLastWave" } do
 		workspace:GetAttributeChangedSignal(attribute):Connect(function()
 			self:_refreshWave()
 		end)
 	end
-	workspace:GetAttributeChangedSignal("DayRequested"):Connect(function()
-		self:_refreshWave()
-		self:_refreshButtons()
+	-- The day's clock, as the server starts it over (a Rebuild by day) or puts
+	-- it away (the run lost); and the day's line without one follows the count
+	workspace:GetAttributeChangedSignal("NightAt"):Connect(function()
+		self:_refreshDay()
 	end)
-	-- The day's line follows the count, should it be written after the day came
 	for _, attribute in { "Wave", "NextWave" } do
 		workspace:GetAttributeChangedSignal(attribute):Connect(function()
-			self:_refreshDayStatus()
+			if workspace:GetAttribute("DayNight") == "Day" and workspace:GetAttribute("NightAt") == nil then
+				self:_refreshDay()
+			end
 		end)
 	end
 

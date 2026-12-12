@@ -2372,15 +2372,16 @@ function BaseRenderer:OnDespawn()
 	elseif self.killed and self.primary then
 		-- Killed by a blast -- a trap, a mortar shell -- blown up: thrown into
 		-- the air away from where it went off, harder the closer it stood.
-		-- Killed by a tier V gun's bullet, blown up the same way, thrown along
-		-- the bullet's path (RecentShots). Killed by any other hit: knocked
+		-- Killed by a tier II+ gun's bullet, blown up the same way, thrown along
+		-- the bullet's path and higher each tier (RecentShots). Killed by any
+		-- other hit (tier I, Tesla): knocked
 		-- back away from whoever is looking -- the one usually doing the
 		-- shooting, the same way the flinch leans.
 		local position = self.primary.Position
 		local blastAway, blastPower = RecentBlasts.Near(position)
-		local shotAway, shotPower = nil, 0
+		local shotAway, shotPower, shotLift = nil, 0, 1
 		if not blastAway then
-			shotAway, shotPower = RecentShots.Near(if model then tonumber(model.Name) else nil, position)
+			shotAway, shotPower, shotLift = RecentShots.Near(if model then tonumber(model.Name) else nil, position)
 		end
 		local camera = viewCamera.get(position)
 		if blastAway then
@@ -2393,6 +2394,7 @@ function BaseRenderer:OnDespawn()
 				style = "Blasted",
 				away = shotAway,
 				power = shotPower,
+				lift = shotLift,
 				spread = RecentShots.SPREAD,
 				blast = true,
 			}

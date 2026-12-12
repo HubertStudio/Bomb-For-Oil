@@ -8,6 +8,7 @@ local weightedChoice = shared("weightedChoice")
 local planWave = shared("planWave")
 local spawnSpread = shared("spawnSpread")
 local WaveConfig = shared("WaveConfig")
+local DayNightConfig = shared("DayNightConfig")
 local RewardConfig = shared("RewardConfig")
 local DifficultyConfig = shared("DifficultyConfig")
 local Signal = shared("Signal")
@@ -19,8 +20,12 @@ local ns = Net.Server("Gameplay")
 local npcCaptured = ns:Event("NpcCaptured")
 
 --[=[
-	The zombies. A night is a run of waves, one after another for as long as
-	it lasts -- StartNight to StopNight -- and each wave goes through:
+	The zombies. A night is a run of waves, one after another -- StartNight to
+	StopNight -- WAVES_PER_NIGHT of them (the user, 12-11: "each night is 5
+	waves"): night n is waves 5n-4 to 5n, so a night picked up again after a
+	Rebuild, part way, ends where it would have. Its last can't be skipped,
+	and once it is wiped out nothing follows -- GameplayService brings Day
+	(IsLastWave). Each wave goes through:
 
 	  Spawning  coming out: an even share of it every second, for
 	            WaveConfig.SpawnSeconds, on each ZombiePart as near the oil
@@ -28,9 +33,8 @@ local npcCaptured = ns:Event("NpcCaptured")
 	            (spawnSpread, WaveConfig.SpawnDensity)
 	  Fighting  all of it out; waiting for every zombie to be dead
 	  Waiting   wiped out, and the next wave comes WaveConfig.WaveDelay
-	            seconds later -- unless it was the night's last
-	            (SetFinalWave): then nothing follows, and GameplayService
-	            brings Day
+	            seconds later -- unless it was the night's last: then
+	            nothing follows, and GameplayService brings Day
 
 	WaveCleared fires each time a wave is wiped out. The wave number keeps
 	counting from one night to the next.
@@ -47,7 +51,11 @@ local npcCaptured = ns:Event("NpcCaptured")
 	  NextWaveAt   while Waiting, the server time (GetServerTimeNow) the next
 	               wave starts at
 	  SkipWaveAt   the server time the wave can be skipped from (SkipWave):
-	               WaveConfig.SkipCooldown after it started; nil by day
+	               WaveConfig.SkipCooldown after it started; nil by day, and
+	               on the night's last wave, which can't be skipped
+	  NightLastWave  the night's last wave (the clients' milestones: the night
+	               is the WAVES_PER_NIGHT waves up to it); kept by day, the
+	               night before's
 ]=]
 
 -- Spawn pacing and the burn when the run is lost. All of it is tuned in
@@ -62,6 +70,8 @@ local MAX_ALIVE_FOR_SKIP = WaveConfig.MaxAliveForSkip or math.huge
 local SUNRISE_TICK_INTERVAL = WaveConfig.SunriseTickInterval
 local SUNRISE_MIN_PERCENT = WaveConfig.SunriseMinPercent
 local SUNRISE_MAX_PERCENT = WaveConfig.SunriseMaxPercent
+-- How many waves a night is (DayNightConfig)
+local WAVES_PER_NIGHT = math.max(1, math.floor(DayNightConfig.wavesPerNight or 5))
 
 -- How often a wave is counted for the zombies it has left, in seconds
 local CLEAR_CHECK_INTERVAL = 0.25
@@ -81,6 +91,24 @@ local BOSS_EVERY = math.max(1, math.floor(WaveConfig.BossEvery or 1))
 -- Whether wave `wave` brings the boss
 local function isBossWave(wave: number): boolean
 	return BOSS_NAME ~= nil and wave % BOSS_EVERY == 0
+end
+
+-- The count a { { wave, count }, ... } curve gives on `wave`: straight lines
+-- between its points, flat before the first and after the last
+local function curveAt(curve, wave: number): number
+	if not curve or #curve == 0 then
+		return 0
+	end
+	if wave <= curve[1][1] then
+		return curve[1][2]
+	end
+	for index = 2, #curve do
+		local a, b = curve[index - 1], curve[index]
+		if wave <= b[1] then
+			return math.round(a[2] + (b[2] - a[2]) * (wave - a[1]) / (b[1] - a[1]))
+		end
+	end
+	return curve[#curve][2]
 end
 
 -- A boss with no Configuration to spawn from, said once rather than every wave
@@ -122,8 +150,10 @@ local NPCService = {
 	_waveCleared = false,
 	-- Spawning, Fighting or Waiting; nil when no night is on
 	_waveState = nil,
+	-- The night's last wave (WAVES_PER_NIGHT), set as the night starts
+	_nightLast = 0,
 	-- The wave on the field is the night's last: once it is wiped out, no
-	-- other follows (SetFinalWave)
+	-- other follows, and it can't be skipped (_startWave)
 	_finalWave = false,
 	-- The server time the wave on the field can be skipped from
 	_skipAt = math.huge,
@@ -334,7 +364,18 @@ function NPCService:StartNight()
 
 	-- Cancel a burn still working through the last of a lost run
 	self._sunriseToken += 1
-	self:_startWave(self:_nextNightWave())
+	-- The night ends with the last wave of its block of WAVES_PER_NIGHT: from
+	-- wave 1, wave 5; picked up again at wave 8 after a Rebuild, wave 10
+	local first = self:_nextNightWave()
+	self._nightLast = math.ceil(first / WAVES_PER_NIGHT) * WAVES_PER_NIGHT
+	workspace:SetAttribute("NightLastWave", self._nightLast)
+	self:_startWave(first)
+end
+
+-- Whether `wave` is the night's last: once it is wiped out Day comes
+-- (GameplayService)
+function NPCService:IsLastWave(wave: number): boolean
+	return self._nightActive and wave >= self._nightLast
 end
 
 -- The wave the next night starts with (StartNight)
@@ -397,15 +438,6 @@ function NPCService:StopNight(lost: boolean?)
 end
 
 --[=[
-	Whether the wave on the field is the night's last -- Day has been called.
-	Once it is wiped out no other follows, and a wait for the next one already
-	running is called off.
-]=]
-function NPCService:SetFinalWave(final: boolean)
-	self._finalWave = final
-end
-
---[=[
 	Whether the zombies only wander: while nobody in the server is alive to
 	fight (GameplayService), nothing attacks -- not the tank, not a defence --
 	and they walk about where they are instead (Chase), until someone is back.
@@ -439,7 +471,9 @@ end
 --[=[
 	Skips ahead: the next wave comes now, on top of whatever is still alive of
 	this one -- and from then on it is all one wave, wiped out when every
-	zombie on the field is dead. Only once the wave is all out,
+	zombie on the field is dead. Never on the night's last wave, which has no
+	next (the user, 12-11: "you can still skip wave, but not the last one").
+	Only once the wave is all out,
 	SKIP_COOLDOWN seconds after it started, and with fewer than
 	MAX_ALIVE_FOR_SKIP zombies alive on the map. A boss still alive lets the
 	waves after it be skipped, all but the one that brings the next boss: two
@@ -450,6 +484,9 @@ function NPCService:SkipWave(): boolean
 		return false
 	end
 	if self._waveState ~= "Fighting" and self._waveState ~= "Waiting" then
+		return false
+	end
+	if self._finalWave then
 		return false
 	end
 	if workspace:GetServerTimeNow() < self._skipAt then
@@ -540,12 +577,100 @@ function NPCService:_planSpawns(wave: number)
 	-- print(("[NPC][S] wave %d by class: %s -- highest cost unlocked: %.2f")
 		-- :format(wave, table.concat(classSummary, ", "), unlockCost or 0))
 
+	-- Level 1 zombies in pairs, the late-wave toughening and the mini bosses
+	-- (WaveConfig, 12-06). Each spawn carries a healthMult and rewardMult, and
+	-- a mini boss a scale, that _spawn applies.
+	local splitCount = math.max(1, math.floor(WaveConfig.SplitCount or 1))
+	local healthGrowth = 1 + (WaveConfig.HealthGrowthPerWave or 0)
+		* math.max(0, wave - (WaveConfig.HealthGrowthFrom or math.huge))
 	for _, name in names do
 		local config = enemyConfig[name]
 		if config then
-			table.insert(spawns, { name = name, config = config, canDoTasks = true })
+			local copies = if name == WaveConfig.SplitEnemy then splitCount else 1
+			for _ = 1, copies do
+				table.insert(spawns, {
+					name = name,
+					config = config,
+					canDoTasks = true,
+					healthMult = healthGrowth / copies,
+					rewardMult = 1 / copies,
+					damageMult = 1 / copies,
+					split = copies > 1,
+				})
+			end
 		else
 			warn(("[NPC][S] no config for '%s' -- skipping"):format(tostring(name)))
+		end
+	end
+
+	-- Fodder: the first waves and the boss waves topped up with easy kills
+	-- (WaveConfig.FodderUntil / FodderCurve, BossWaveFloor)
+	local fodderConfig = WaveConfig.SplitEnemy and enemyConfig[WaveConfig.SplitEnemy]
+	local secondConfig = WaveConfig.FodderSecond and enemyConfig[WaveConfig.FodderSecond]
+	local floor, secondShare = 0, 0
+	if wave <= (WaveConfig.FodderUntil or 0) then
+		floor = curveAt(WaveConfig.FodderCurve, wave)
+	end
+	if isBossWave(wave) and (WaveConfig.BossWaveFloor or 0) > floor then
+		floor = WaveConfig.BossWaveFloor
+		secondShare = WaveConfig.BossFodderBloomShare or 0
+	end
+	-- And from wave 11 to 30, a horde of them on top (FodderExtraCurve)
+	local onTop = 0
+	if wave >= (WaveConfig.FodderExtraFrom or math.huge) and wave <= (WaveConfig.FodderExtraUntil or 0) then
+		onTop = curveAt(WaveConfig.FodderExtraCurve, wave)
+	end
+	if fodderConfig and (floor > #spawns or onTop > 0) then
+		-- The bigger of the two, never both stacked (a boss wave in 11-30)
+		local topUp = math.max(0, floor - #spawns)
+		local extra = math.max(topUp, onTop)
+		-- Blooms only as a boss wave's share of its top-up
+		local seconds = if secondConfig then math.round(topUp * secondShare) else 0
+		for index = 1, extra do
+			if index <= seconds then
+				table.insert(spawns, {
+					name = WaveConfig.FodderSecond,
+					config = secondConfig,
+					canDoTasks = true,
+					healthMult = healthGrowth,
+					rewardMult = 1,
+					fodder = true,
+				})
+			else
+				table.insert(spawns, {
+					name = WaveConfig.SplitEnemy,
+					config = fodderConfig,
+					canDoTasks = true,
+					healthMult = healthGrowth / splitCount,
+					rewardMult = 1 / splitCount,
+					damageMult = 1 / splitCount,
+					split = true,
+				})
+			end
+		end
+	end
+
+	-- The mini bosses: a few of the wave's own zombies, picked at random, come
+	-- out bigger, tougher and richer. More of them the later the wave.
+	local miniFrom = WaveConfig.MiniBossFrom
+	if miniFrom and wave >= miniFrom and #spawns > 0 then
+		local wanted = (WaveConfig.MiniBossFirst or 1)
+			+ (wave - miniFrom) // math.max(1, WaveConfig.MiniBossEvery or 5)
+		wanted = math.min(wanted, math.max(1, math.floor(#spawns * (WaveConfig.MiniBossMaxShare or 0.15))))
+		local skip = WaveConfig.MiniBossSkip or {}
+		local pool = {}
+		for index, entry in spawns do
+			if not entry.split and not entry.fodder and not skip[entry.config.Type or "Generalist"] then
+				table.insert(pool, index)
+			end
+		end
+		local scale = WaveConfig.MiniBossScale or { 2, 3 }
+		for _ = 1, math.min(wanted, #pool) do
+			local entry = spawns[table.remove(pool, Randomize:NextInteger(1, #pool))]
+			entry.miniBoss = true
+			entry.healthMult *= WaveConfig.MiniBossHealth or 5
+			entry.rewardMult *= WaveConfig.MiniBossReward or 5
+			entry.scale = Randomize:NextNumber(scale[1], scale[2])
 		end
 	end
 
@@ -569,7 +694,12 @@ function NPCService:_planSpawns(wave: number)
 				bossConfig = table.clone(bossConfig)
 				bossConfig.Health *= 1 + growth * (nth - 1)
 			end
-			table.insert(spawns, 1, { name = BOSS_NAME, config = bossConfig, canDoTasks = true, boss = true })
+			-- And bigger with it (WaveConfig.BossScaleGrowth, capped at BossScaleMax)
+			local bossScale = math.min(
+				1 + (WaveConfig.BossScaleGrowth or 0) * (nth - 1),
+				WaveConfig.BossScaleMax or 1
+			)
+			table.insert(spawns, 1, { name = BOSS_NAME, config = bossConfig, canDoTasks = true, boss = true, scale = bossScale })
 			-- print(("[NPC][S] wave %d: the boss, %s"):format(wave, BOSS_NAME))
 		elseif not warnedNoBoss then
 			warnedNoBoss = true
@@ -600,9 +730,30 @@ function NPCService:_spreadOf(pad: BasePart)
 			table.insert(positions, found.position)
 		end
 	end
-	spread = spawnSpread.measure(pad, if tank then tank.Position else nil, SPAWN_DENSITY, positions)
+	spread = spawnSpread.measure(pad, if tank then self:_spawnAnchor(pad, tank.Position) else nil, SPAWN_DENSITY, positions)
 	self._spreads[pad] = spread
 	return spread
+end
+
+--[=[
+	The point on `pad` the wave gathers around (WaveConfig, 12-06): the middle
+	of a BossPart on a boss wave (BossWaveAtBoss), else SpawnFromFront studs
+	back along the pad from its edge nearest the tank.
+]=]
+function NPCService:_spawnAnchor(pad: BasePart, tankPosition: Vector3): Vector3
+	if WaveConfig.BossWaveAtBoss and isBossWave(self._wave) then
+		local bossPad = self:_pickSpawnPart(self._bossPads)
+		if bossPad then
+			return bossPad.Position
+		end
+	end
+	local fromFront = tonumber(WaveConfig.SpawnFromFront) or 0
+	if fromFront <= 0 then
+		return tankPosition
+	end
+	-- The pad's edge nearest the tank and the way back from it (no spots: cheap)
+	local edge = spawnSpread.measure(pad, tankPosition, 0)
+	return edge.front + edge.back * math.min(fromFront, edge.length)
 end
 
 --[=[
@@ -645,12 +796,14 @@ function NPCService:_spawn(entry): boolean
 		customData = {
 			spawnPosition = spawnPosition,
 			-- Tougher by the game's difficulty (SetDifficulty): its blast too
-			health = config.Health * self._healthScale,
-			damage = config.Damage * self._damageScale,
+			-- ...and by its wave (_planSpawns: pairs, late-wave growth, mini boss)
+			health = config.Health * self._healthScale * (entry.healthMult or 1),
+			-- A split zombie hits for its share (never under 1)
+			damage = math.max(1, math.round(config.Damage * self._damageScale * (entry.damageMult or 1))),
 			range = config.Range,
 			fireRate = config.FireRate,
 			kind = config.Type,
-			reward = rollReward(config.Reward, config.ChanceReward),
+			reward = math.round(rollReward(config.Reward, config.ChanceReward) * (entry.rewardMult or 1)),
 			playerMinDistance = config.PlayerMinDistance,
 			playerMaxDistance = config.PlayerMaxDistance,
 			blastRadius = config.BlastRadius,
@@ -658,6 +811,9 @@ function NPCService:_spawn(entry): boolean
 				then config.ExplodeDamage * self._damageScale
 				else config.ExplodeDamage,
 			boss = entry.boss,
+			-- Drawn this many times bigger on every client (NetworkSync spawn)
+			miniBoss = entry.miniBoss,
+			scale = entry.scale,
 		},
 	}, {
 		AgentRadius = 3,
@@ -684,6 +840,8 @@ function NPCService:_startWave(wave: number)
 	local token = self._waveToken
 	self._wave = wave
 	self._waveCleared = false
+	-- The night's last: nothing follows it, and it can't be skipped
+	self._finalWave = wave >= self._nightLast
 	self:_publishNextWave()
 
 	-- Still the wave the night is on: not abandoned for a new one, and the
@@ -701,8 +859,8 @@ function NPCService:_startWave(wave: number)
 	workspace:SetAttribute("WaveSize", total + carried)
 	self:_setZombiesLeft(total + carried)
 	self:_setBossAlive(carriedBosses > 0)
-	self._skipAt = workspace:GetServerTimeNow() + SKIP_COOLDOWN
-	workspace:SetAttribute("SkipWaveAt", self._skipAt)
+	self._skipAt = if self._finalWave then math.huge else workspace:GetServerTimeNow() + SKIP_COOLDOWN
+	workspace:SetAttribute("SkipWaveAt", if self._finalWave then nil else self._skipAt)
 	self:_setWaveState("Spawning")
 
 	task.spawn(function()
@@ -783,14 +941,13 @@ function NPCService:_startWave(wave: number)
 		self:_setWaveState("Waiting", workspace:GetServerTimeNow() + WAVE_DELAY)
 		local elapsed = 0
 		while elapsed < WAVE_DELAY do
-			-- Called off: Day was called in the gap, and comes instead
-			if not current() or self._finalWave then
+			if not current() then
 				return
 			end
 			elapsed += task.wait(CLEAR_CHECK_INTERVAL)
 		end
 
-		if current() and not self._finalWave then
+		if current() then
 			self:_startWave(wave + 1)
 		end
 	end)

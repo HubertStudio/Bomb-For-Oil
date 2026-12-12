@@ -27,6 +27,11 @@ local placeDefence = ns:Rpc("PlaceDefence")
 
 local LocalPlayer = Players.LocalPlayer
 
+-- Set on the local player while a click is the hold on something to use
+-- rather than the hands' own -- a totem in hand, the dot on it
+-- (PromptHighlightController's PromptClick): no placing then
+local PROMPT_CLICK_ATTRIBUTE = "PromptClick"
+
 local PREVIEW_TRANSPARENCY = 0.5
 
 local VALID_COLOR = Color3.fromRGB(80, 200, 100)
@@ -598,6 +603,20 @@ local function startTurning()
 	end
 end
 
+-- Whether a finger landing is the hold on something to use rather than a
+-- press here: a totem in hand, the dot on something, or the finger
+-- (PromptHighlightController:TakesTouch). Looked up as it is asked, not as
+-- this loads.
+local function takesTouch(input: InputObject): boolean
+	local ok, controller = pcall(function()
+		return shared("PromptHighlightController")
+	end)
+	if not ok or type(controller) ~= "table" or type(controller.TakesTouch) ~= "function" then
+		return false
+	end
+	return controller:TakesTouch(input) == true
+end
+
 --[=[
 	A finger landing while a preview is up (TOUCH_ACTION): taken from Roblox's
 	camera -- sunk -- when it lands on the grid, or is one of two turning the
@@ -622,6 +641,12 @@ local function touchBegan(input: InputObject): Enum.ContextActionResult
 	local controls = live
 	local position = input.Position
 	if not controls or position.Y < 0 or isOnThumbstick(position) or onButton(position) then
+		return Enum.ContextActionResult.Pass
+	end
+
+	-- The hold on something to use, a totem in hand: left to that
+	-- (PromptHighlightController:TakesTouch), not pressed here
+	if takesTouch(input) then
 		return Enum.ContextActionResult.Pass
 	end
 
@@ -2076,7 +2101,11 @@ local function start(template: Model, onPlaced: (() -> ())?)
 			-- button, hearing the key after this, would find no line and drop it
 			task.defer(callOff)
 		elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
-			press(current)
+			-- Not with a totem in hand and the dot on something to use: the
+			-- click is the hold on that (PromptHighlightController)
+			if LocalPlayer:GetAttribute(PROMPT_CLICK_ATTRIBUTE) ~= true then
+				press(current)
+			end
 		end
 	end)
 

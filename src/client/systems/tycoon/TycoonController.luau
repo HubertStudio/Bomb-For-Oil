@@ -59,6 +59,8 @@ local MiningController = shared("MiningController")
 local UpgradePanel = shared("UpgradePanel")
 local ModelUpgradePanel = shared("ModelUpgradePanel")
 local upgradeBenefits = shared("upgradeBenefits")
+local barracksBoost = shared("barracksBoost")
+local BarracksBoostConfig = shared("BarracksBoostConfig")
 
 -- How long a press keeps its panel locked after the server says yes. The
 -- level-up animation takes the lock over when its event arrives, which is
@@ -103,6 +105,16 @@ local READS = {
 	-- GRID LINES: as many as the grid has now (BarracksService)
 	UpgradeBarracks = { "GridLines" },
 }
+-- A defence's card: the barracks boost its kind gets in this round, and
+-- whose it is (barracksBoost) -- drawn again as players come and go
+for _, defence in BarracksBoostConfig.Defences do
+	local name = "Upgrade" .. defence.Id
+	local reads = READS[name] or {}
+	for _, attribute in barracksBoost.attributes(defence.Id) do
+		table.insert(reads, attribute)
+	end
+	READS[name] = reads
+end
 
 -- Panels drawn on their building itself, on the UpgradePanel parts of its
 -- model (ModelUpgradePanel): the marker the model is built in, by its name
@@ -121,9 +133,10 @@ local ON_MODEL = {
 -- face turned out of the model -- not on its back as well (the user, 12-04:
 -- "for drill hoses and oil tank, on the UpgradePanel put the button only at
 -- the front side, not also the backside of the upgrade panel"; "and for the
--- drills?"): all of them
+-- drills?"): the hoses' and the tank's. The drill's is drawn on both sides
+-- again (12-07: "the drill upgrade panel button should be on both sides of
+-- the upgradepanel").
 local FRONT_ONLY = {
-	UpgradeDrill1 = true,
 	UpgradePipes1 = true,
 	UpgradeStorage = true,
 }

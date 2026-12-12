@@ -351,6 +351,11 @@ function TeslaGunController:activate()
 	if self.activated then
 		return
 	end
+	-- The click is the hold on what the dot is on, not a strike
+	-- (BlasterController.clickIsPrompts)
+	if BlasterController.clickIsPrompts() then
+		return
+	end
 	self.activated = true
 	-- Firing: on a touch screen the aim assist helps the whole time
 	self.aimAssistController:setFiring(true)
@@ -367,6 +372,9 @@ function TeslaGunController:equip()
 	if self.equipped then
 		return
 	end
+	-- The gun out before this one put away first, as for a blaster
+	-- (BlasterController.draw)
+	BlasterController.draw(self)
 	self.equipped = true
 
 	-- The camera is left where it is, as a blaster leaves it: scrolled in, it
@@ -407,7 +415,10 @@ function TeslaGunController:equip()
 		return if distance < closest then 0 else 1
 	end)
 	aim:setDebug(false)
-	aim:enable()
+	-- Never on a phone (the user, 12-11: "remove from mobile the aim assist")
+	if UserInputService.PreferredInput ~= Enum.PreferredInput.Touch then
+		aim:enable()
+	end
 
 	self.viewModelController:enable()
 
@@ -431,6 +442,7 @@ function TeslaGunController:unequip()
 		return
 	end
 	self.equipped = false
+	BlasterController.holster(self)
 
 	self:deactivate()
 
