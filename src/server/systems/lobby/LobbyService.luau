@@ -13,7 +13,11 @@ local RoomEvents = Network.Room
 
 local COUNTDOWN_FULL = 5 -- seconds when party is at max capacity (an open countdown is cut to this the moment the room fills)
 local COUNTDOWN_OPEN = 30 -- seconds when owner confirms with empty slots
-local PLACE_ID = 137761954657217
+-- DEVELOPMENT PLACE ID (Gameplay): the place a party is sent to. This is the
+-- development Gameplay place, NOT the live game. Before merging into
+-- production, put the production Gameplay id back: 137761954657217.
+-- See the note at the top of src/shared/configs/LobbyConfig.luau.
+local PLACE_ID = 73923614219118
 
 -- The difficulties a room can be set to, by the number the client's menu
 -- sends (1 Easy, 2 Medium, 3 Hard); the name is what the game is told
