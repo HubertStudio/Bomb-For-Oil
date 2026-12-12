@@ -77,7 +77,8 @@ function LobbyService:startTeleporting(Id)
 		end
         end
 	end)
-	--137761954657217
+	-- The teleport above goes to LobbyConfig.Place_Id: a DEVELOPMENT PLACE ID on
+	-- this branch (see the note at the top of src/shared/configs/LobbyConfig.luau)
 end
 
 function LobbyService:onInit()
