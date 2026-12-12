@@ -45,16 +45,32 @@ function HighlightManager.new(config: Config)
 	self._time = 0
 	self._destroyed = false
 
-	-- creating the Highlight is wrapped: WaitForChild / Instance.new can throw
-	-- (no LocalPlayer on server, PlayerGui missing, etc.) and we never want
-	-- construction to error.
+	self:_makeHighlight(true)
+
+	return self
+end
+
+--- The Highlight itself, made under the local player's PlayerGui -- and made again by `_update`
+--- whenever it has been taken away. A respawn clears PlayerGui of everything but the screens
+--- kept on spawning, and the outline went with it for good: in the Cutscene place, whose switch
+--- to the tutorial gives everyone a new character, nothing looked at in the tutorial was
+--- outlined (the user, 12-08: "the highlight on the highlight/proximity doesnt work"). The one
+--- taken away hands on how it was drawn.
+---
+--- Making it is wrapped: WaitForChild / Instance.new can throw (no LocalPlayer on server,
+--- PlayerGui missing, etc.) and we never want construction to error. Only construction waits
+--- for PlayerGui; made again from `_update`, it never yields.
+function HighlightManager:_makeHighlight(canWait: boolean?, previous: Highlight?)
 	pcall(function()
 		local localPlayer = Players.LocalPlayer
 		if not localPlayer then
 			return
 		end
 
-		local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui") or localPlayer:WaitForChild("PlayerGui", 10)
+		local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui")
+		if not playerGui and canWait then
+			playerGui = localPlayer:WaitForChild("PlayerGui", 10)
+		end
 		if not playerGui then
 			return
 		end
@@ -66,13 +82,24 @@ function HighlightManager.new(config: Config)
 		highlight.FillTransparency = 1
 		highlight.OutlineTransparency = 1
 		highlight.DepthMode = self.DepthMode
+		if previous then
+			-- whatever was set on it since (PromptHighlightController draws some through walls)
+			pcall(function()
+				highlight.FillColor = previous.FillColor
+				highlight.OutlineColor = previous.OutlineColor
+				highlight.DepthMode = previous.DepthMode
+			end)
+		end
 		highlight.Adornee = self.Object
 		highlight.Parent = playerGui
 
 		self.Highlight = highlight
+		if previous then
+			pcall(function()
+				previous:Destroy()
+			end)
+		end
 	end)
-
-	return self
 end
 
 -- Safe property setter: never throws even if Highlight is gone/destroyed.
@@ -221,8 +248,17 @@ function HighlightManager:_calculateFlash(distance: number): number
 end
 
 function HighlightManager:_update(dt: number)
-	if self._destroyed or not self.Highlight then
+	if self._destroyed then
 		return
+	end
+
+	-- taken away from under it (a respawn's clear-out of PlayerGui): made again (_makeHighlight)
+	local current = self.Highlight
+	if not current or not current.Parent then
+		self:_makeHighlight(false, current)
+		if not self.Highlight or self.Highlight == current then
+			return
+		end
 	end
 
 	self._time += (dt or 0)
