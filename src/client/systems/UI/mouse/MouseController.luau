@@ -1,91 +1,103 @@
 --!nonstrict
 
 --[=[
-	When the mouse is there at all.
-
-	Never, except while one of MOUSE_SCREENS is up. Checked every frame, so
-	anything else turning the icon back on -- the blaster does when put away
-	-- lasts no longer than the frame it happened in.
+	When the mouse is free, and seen. The gameplay place's, for the lobby's
+	screens.
 
 	First person holds the mouse in the middle of the screen even with its icon
-	showing. A visible Modal button frees it, so each of these screens is given
-	an invisible one: up with the screen, the mouse can reach its buttons.
+	showing. A visible Modal button frees it: shown while a menu is up -- one of
+	MENUS on screen, or a shop holding the camera (Scriptable) -- so the mouse
+	can reach its buttons.
 
-	In third person Roblox lets the mouse go free, and it stays free -- but its
-	own arrow is still hidden: the aiming dot follows the mouse there instead
-	and is the pointer (DotController).
+	Its own arrow is never shown: the aiming dot stands in for it everywhere
+	(DotController) -- on the mouse while it is free, menus and zoomed out
+	alike, and in the middle of the screen in first person.
+
+	Checked every frame, so anything else turning the icon back on -- the
+	blaster does when put away -- lasts no longer than the frame it happened in.
+
+	On a touch screen the same moment puts away Roblox's touch controls -- the
+	thumbstick and the jump button -- while a menu is up: there is nothing to
+	walk with then, and nothing in the screen's corners to be pressed in place
+	of the menu's own buttons over them. The party panel is no menu here: a
+	player in a party can still walk off their room.
 ]=]
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
-local Profiler = shared("Profiler")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local Profiler = shared("Profiler")
+local UIController = shared("UIController")
+local isShown = shared("isShown")
 
 local LocalPlayer = Players.LocalPlayer
 
--- The ScreenGuis, by name in PlayerGui, that want the mouse while enabled
-local MOUSE_SCREENS = {
-	"RespawnGui",
-	"PerkTreeUI",
-	-- The barracks' defence map (BarracksViewController)
-	"BarracksView",
-	-- The game-pass shop, on only while it is up (PassShopController)
-	"PassShop",
-	-- The settings, on only while they are up (SettingsController)
-	"GameSettings",
-}
-
-local UNLOCK_NAME = "MouseUnlock"
+-- The lobby's menus, by their UI tags: up, they want the mouse
+-- (the new UI's screens carry the same tags: Guns is its Weapons screen, Lobby its Create Lobby)
+local MENUS = { "Bombs", "BombsVFX", "Classes", "Friends", "Guns", "Lobby", "Settings", "Shop", "Skins", "Tesla", "Totems" }
 
 local MouseController = {
-	_screens = {} :: { ScreenGui },
+	_free = false,
+	_menus = {} :: { GuiObject },
 }
 
--- An invisible, unclickable-looking button whose only job is Modal
-local function addUnlock(gui: ScreenGui)
-	if gui:FindFirstChild(UNLOCK_NAME) then
-		return
-	end
+-- Whether the mouse is free right now: a menu is up
+function MouseController:IsFree(): boolean
+	return self._free
+end
+
+function MouseController:onInit() end
+
+function MouseController:onStart()
+	local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+	-- An invisible button whose only job is Modal, in a screen of its own
+	local holder = Instance.new("ScreenGui")
+	holder.Name = "MouseUnlock"
+	holder.ResetOnSpawn = false
+	holder.Parent = playerGui
 	local unlock = Instance.new("TextButton")
-	unlock.Name = UNLOCK_NAME
+	unlock.Name = "Unlock"
 	unlock.Size = UDim2.fromOffset(0, 0)
 	unlock.BackgroundTransparency = 1
 	unlock.Text = ""
 	unlock.Selectable = false
 	unlock.Modal = true
-	unlock.Parent = gui
-end
+	unlock.Visible = false
+	unlock.Parent = holder
 
-function MouseController:onStart()
-	local playerGui = LocalPlayer:WaitForChild("PlayerGui")
-
-	local function watch(child: Instance)
-		if child:IsA("ScreenGui") and table.find(MOUSE_SCREENS, child.Name) then
-			addUnlock(child)
-			table.insert(self._screens, child)
-		end
-	end
-	for _, child in playerGui:GetChildren() do
-		watch(child)
-	end
-	playerGui.ChildAdded:Connect(watch)
-	playerGui.ChildRemoved:Connect(function(child)
-		local index = table.find(self._screens, child)
-		if index then
-			table.remove(self._screens, index)
+	-- The menus, found once the UI is loaded
+	task.spawn(function()
+		for _, tag in MENUS do
+			local menu = UIController:GetUI(tag)
+			if menu then
+				table.insert(self._menus, menu)
+			end
 		end
 	end)
 
 	RunService.RenderStepped:Connect(Profiler.wrap("UI.Mouse", function()
-		local wanted = false
-		for _, gui in self._screens do
-			if gui.Enabled then
-				wanted = true
-				break
+		local camera = workspace.CurrentCamera
+		local free = camera ~= nil and camera.CameraType == Enum.CameraType.Scriptable
+		if not free then
+			for _, menu in self._menus do
+				if isShown(menu) then
+					free = true
+					break
+				end
 			end
 		end
-		if UserInputService.MouseIconEnabled ~= wanted then
-			UserInputService.MouseIconEnabled = wanted
+
+		self._free = free
+		if unlock.Visible ~= free then
+			unlock.Visible = free
+		end
+		if GuiService.TouchControlsEnabled == free then
+			GuiService.TouchControlsEnabled = not free
+		end
+		if UserInputService.MouseIconEnabled then
+			UserInputService.MouseIconEnabled = false
 		end
 	end))
 end

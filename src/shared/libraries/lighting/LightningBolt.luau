@@ -41,7 +41,8 @@ local ActiveBranches = {}
 
 local LightningBolt = {}
 LightningBolt.__index = LightningBolt
--- Every bolt there is, [bolt] = bolt, read-only: what the Tesla Tower
+
+-- (Lobby) Every bolt there is, [bolt] = bolt, read-only: what the Tesla
 -- video's feed draws (TeslaVideoFeed), rather than searching the camera's
 -- children for their parts every frame
 LightningBolt.Active = ActiveBranches

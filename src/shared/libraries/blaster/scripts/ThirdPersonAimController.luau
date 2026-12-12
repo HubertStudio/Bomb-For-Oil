@@ -18,10 +18,10 @@
 	  its own shoulder or out of the back of its head
 	- the arms point the gun in hand at it too, rather than along the camera's
 	  look (getAimDirection, RealismController)
-	- the camera stands over the right shoulder (SHOULDER_RIGHT): zoomed out,
-	  the camera looks at the character, so the reticle in the middle of a
-	  touch screen sat on its head (the user, 11-23: "cant we move the camera,
-	  to the right or something, when i equip a gun?")
+	- with no mouse (phones, tablets), the camera stands over the right
+	  shoulder (SHOULDER_RIGHT): the reticle is in the middle of the screen,
+	  and without the shift it sat on the character. Ported from the gameplay
+	  place's copy (2026-12-05); desktop, aiming with the mouse, is left as it was.
 ]=]
 
 local Players = game:GetService("Players")
@@ -34,7 +34,6 @@ local Profiler = shared("Profiler")
 local castRays = shared("castRays")
 local isThirdPerson = shared("isThirdPerson")
 local isPointerOverButton = shared("isPointerOverButton")
-local cameraOffsets = shared("cameraOffsets")
 
 local UserGameSettings = UserSettings():GetService("UserGameSettings")
 
@@ -55,16 +54,14 @@ local TURN_SPEED = 20
 -- range to hand
 local FACE_RANGE = 500
 
--- Over the shoulder, with a gun out zoomed out: how many studs the camera
--- stands to its own right of where it would, and up -- the character off the
--- middle of the screen, where the reticle is -- and how fast it eases there
--- and back (higher is quicker: at 12, most of the way in a fifth of a
--- second). Through the camera offset, which the camera scripts keep out of
--- walls, as its layer (cameraOffsets).
+-- Over the shoulder, with a gun out zoomed out and no mouse: how many studs
+-- the camera stands to its own right of where it would, and up, and how fast
+-- it eases there and back (higher is quicker). Same numbers as gameplay.
+-- Written as Humanoid.CameraOffset, which the default camera follows and
+-- keeps out of walls. Nothing else in the lobby writes that offset.
 local SHOULDER_RIGHT = 2
 local SHOULDER_UP = 0.5
 local SHOULDER_EASE = 12
-local SHOULDER_LAYER = "Shoulder"
 local SHOULDER_BIND = "BlasterShoulder"
 
 -- How far over the shoulder the camera is now (0 not at all, 1 all the way),
@@ -73,13 +70,17 @@ local shoulderBlend = 0
 local shoulderWanted = 0
 local shoulderBound = false
 
---[=[
-	The shoulder's shift, every frame while it is wanted or easing back: along
-	the camera's own right, whichever way the character faces -- turned to
-	the mouse, it would swing the camera about with it -- written as the
-	offset in the root's space it is given in. None at all in first person, at
-	once: the camera is the eyes there.
-]=]
+local function setCameraOffset(offset: Vector3)
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if humanoid and humanoid.CameraOffset ~= offset then
+		humanoid.CameraOffset = offset
+	end
+end
+
+-- The shoulder's shift, every frame while it is wanted or easing back: along
+-- the camera's own right, written in the root's space the offset is given in.
+-- None in first person: the camera is the eyes there.
 local function stepShoulder(deltaTime: number)
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -93,7 +94,7 @@ local function stepShoulder(deltaTime: number)
 	end
 
 	if shoulderBlend <= 0 or not root then
-		cameraOffsets.set(SHOULDER_LAYER, nil)
+		setCameraOffset(Vector3.zero)
 		if shoulderWanted == 0 then
 			RunService:UnbindFromRenderStep(SHOULDER_BIND)
 			shoulderBound = false
@@ -101,13 +102,13 @@ local function stepShoulder(deltaTime: number)
 		return
 	end
 	local shift = camera.CFrame.RightVector * SHOULDER_RIGHT + Vector3.yAxis * SHOULDER_UP
-	cameraOffsets.set(SHOULDER_LAYER, (root :: BasePart).CFrame:VectorToObjectSpace(shift) * shoulderBlend)
+	setCameraOffset((root :: BasePart).CFrame:VectorToObjectSpace(shift) * shoulderBlend)
 end
 
--- Over the shoulder from now on, or back off it, eased (stepShoulder)
+-- Over the shoulder from now on (only with no mouse), or back off it, eased
 local function wantShoulder(on: boolean)
-	shoulderWanted = if on then 1 else 0
-	if on and not shoulderBound then
+	shoulderWanted = if on and not UserInputService.MouseEnabled then 1 else 0
+	if shoulderWanted == 1 and not shoulderBound then
 		shoulderBound = true
 		-- Just before the camera scripts move the camera, so this frame's
 		-- picture is drawn from the shift
@@ -298,8 +299,7 @@ function ThirdPersonAimController:disable()
 		return
 	end
 	self.enabled = false
-	-- Eased back off the shoulder (stepShoulder) -- unless another gun is out
-	-- the same moment, which wants it again
+	-- Eased back off the shoulder (stepShoulder), unless another gun comes out
 	wantShoulder(false)
 
 	RunService:UnbindFromRenderStep(BIND_NAME)

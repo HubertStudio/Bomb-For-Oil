@@ -11,11 +11,9 @@
 	for as long as Roblox says it is owned. `label` names the pass in the
 	warning when asking keeps failing.
 
-	Shared by the passes that are a Player attribute and nothing more: the
-	Tier V Pass (GunTierPassService), the Magnet (MagnetPassService), Infinite
-	Ammo (InfiniteAmmoPassService), 2x Speed (SpeedPassService), No Barrel
-	Fill (NoBarrelFillPassService) and 2x Bullet Damage
-	(DoubleDamagePassService).
+	Shared by the passes that are a Player attribute and nothing more. The
+	same file is in the gameplay place, for all of its passes; in the lobby,
+	for the Tier V Pass (GunTierPassService).
 ]=]
 
 local MarketplaceService = game:GetService("MarketplaceService")

@@ -1,7 +1,6 @@
 local RunService = game:GetService("RunService")
 local Profiler = shared("Profiler")
--- The camera to judge a zombie by: the player's own, or the Tesla Tower
--- video's for its zombies (viewCamera)
+-- (Lobby: viewCamera) the camera to judge by, the Tesla video's while it shows
 local viewCamera = shared("viewCamera")
 
 local Spr = shared("Spr")
@@ -76,9 +75,8 @@ local function getHighlight(model: Model): Highlight
 end
 
 local function distanceTo(model: Model): number
-	local at = model:GetPivot().Position
-	local camera = viewCamera.get(at)
-	return if camera then (at - camera.CFrame.Position).Magnitude else 0
+	local camera = viewCamera.get() -- (Lobby: viewCamera)
+	return if camera then (model:GetPivot().Position - camera.CFrame.Position).Magnitude else 0
 end
 
 local DamageHighlight = {}

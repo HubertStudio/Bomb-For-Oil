@@ -1,25 +1,25 @@
 --!nonstrict
 
 --[=[
-	The tesla tower's video, shown on its sign's card: a live picture of its
-	stage filling the card's video box, as if a camera were filming it -- the
-	lobby's Tesla video's feed, brought over (12-03).
+	The Tesla video, shown in the panel: a live picture of its stage filling
+	the panel's VideoFrame, as if a camera were filming it.
 
-	The video itself plays out on the stage in the world (TeslaTowerVideo), where
+	The video itself plays out on the stage in the world (TeslaVideo), where
 	the zombies' renderer and the arcs work as they do in a round. A viewport
 	cannot show the world, so this keeps a copy of everything there in its own
 	little scene and moves the copy to match, FRAME_RATE times a second:
 	  the stage    copied once, as it stands
-	  the take     every model the video has out -- each zombie -- copied as it
-	               appears (again whenever a part is added to it), and every
-	               part of the copy
+	  the take     every model the video has out -- the shooter's first-person
+	               gun, each zombie; not the shooter's body (FEED_HIDDEN), which
+	               it is filmed from inside -- copied as it appears (again
+	               whenever a part is added to it), and every part of the copy
 	               put where the real one is, as see-through as it is (by its
 	               Transparency: what the world hides just for this player,
 	               LocalTransparencyModifier, shows here)
 	  the arcs     every bolt part showing (LightningBolt.Active), matched by a
 	               part of its own here
 
-	Filmed from wherever the video says (TeslaTowerVideo:view).
+	Filmed from wherever the video says (TeslaVideo:view): the shooter's eyes.
 
 	A viewport draws no Highlight and no BillboardGui, so two more layers over
 	it stand in for them:
@@ -36,13 +36,9 @@
 	each; a property only written when it has changed; and only the parts that
 	show handled at all.
 
-	While it shows, the zombies' renderer judges the video's zombies from its
-	camera (viewCamera), so they are animated in full however far away the
-	player stands from the stage.
-
-	The round's arcs and damage numbers are in the world too: told where its
-	take plays (a middle and the studs round it), a feed shows only those
-	there.
+	While it shows, the zombies' renderer judges distance from its camera
+	(viewCamera), so they are animated in full however far away the player
+	stands from the stage.
 ]=]
 
 local RunService = shared("RunService")
@@ -58,6 +54,12 @@ local FRAME_RATE = 30
 local AMBIENT = Color3.fromRGB(170, 170, 170)
 local LIGHT_COLOR = Color3.fromRGB(255, 255, 255)
 local LIGHT_DIRECTION = Vector3.new(-1, -1, -0.5)
+
+-- Parts of the stage that only lay the video out, not part of the scenery
+local MARKERS = { Shooter = true }
+
+-- Set on a model of the take the video leaves out (VideoShooter's body)
+local FEED_HIDDEN = "TeslaFeedHidden"
 
 -- What DamageHighlight names a zombie's highlight
 local HIGHLIGHT_NAME = "DamageHighlight"
@@ -210,17 +212,9 @@ TeslaVideoFeed.__index = TeslaVideoFeed
 	The stage `stage` shown in `container`, filmed from wherever `view` says
 	(a CFrame in the world and a field of view), with the models the video
 	puts in `take` -- its folder; nil while there is no video playing on it,
-	which shows the stage alone. Given `middle` and `radius`, where its take
-	plays: no arc or damage number further off than that is shown.
+	which shows the stage alone.
 ]=]
-function TeslaVideoFeed.new(
-	stage: Instance,
-	take: Instance?,
-	view: () -> (CFrame, number),
-	container: GuiObject,
-	middle: Vector3?,
-	radius: number?
-)
+function TeslaVideoFeed.new(stage: Instance, take: Instance?, view: () -> (CFrame, number), container: GuiObject)
 	local base = container.ZIndex
 
 	-- The picture
@@ -243,9 +237,14 @@ function TeslaVideoFeed.new(
 	numbers.ClipsDescendants = true
 	numbers.ZIndex = base + 3
 
-	-- The stage as it stands: its floor and the tower
+	-- The stage as it stands, without the parts that only lay it out
 	local scenery = copyOf(stage)
 	if scenery then
+		for _, descendant in scenery:GetDescendants() do
+			if descendant:IsA("BasePart") and MARKERS[descendant.Name] then
+				descendant:Destroy()
+			end
+		end
 		scenery.Parent = viewport
 	end
 
@@ -259,8 +258,6 @@ function TeslaVideoFeed.new(
 		numbers = numbers,
 		view = view,
 		take = take,
-		middle = middle,
-		radius = radius,
 		-- Seconds since the picture was last drawn (FRAME_RATE)
 		since = math.huge,
 		-- [real model] = { copy, flat = its plain copy in the glow, entries =
@@ -290,7 +287,8 @@ function TeslaVideoFeed.new(
 		table.insert(self.connections, take.ChildAdded:Connect(function(child)
 			self.stale[child] = true
 		end))
-		-- A part added to one after it went out means copying it again
+		-- A part added to one -- the gun put in the shooter's hand after it
+		-- went out -- means copying it again
 		table.insert(self.connections, take.DescendantAdded:Connect(function(descendant)
 			if not descendant:IsA("BasePart") then
 				return
@@ -325,18 +323,8 @@ function TeslaVideoFeed.new(
 	viewport.Parent = container
 	glow.Parent = container
 	numbers.Parent = container
-	viewCamera.add(camera)
+	viewCamera.set(camera)
 	return self
-end
-
--- Whether `point` is where this feed's take plays (middle, radius), or it
--- was not told where that is
-function TeslaVideoFeed:_inArea(point: Vector3?): boolean
-	local middle = self.middle
-	if not (middle and self.radius) then
-		return true
-	end
-	return point ~= nil and (point - middle).Magnitude <= self.radius
 end
 
 -- `part` to be put at `cframe` in this picture's BulkMoveTo
@@ -379,7 +367,7 @@ function TeslaVideoFeed:_mirror(source: Instance)
 		old.flat:Destroy()
 		self.mirrors[source] = nil
 	end
-	if not source.Parent then
+	if not source.Parent or source:GetAttribute(FEED_HIDDEN) then
 		return
 	end
 
@@ -483,11 +471,6 @@ function TeslaVideoFeed:_drawBolts()
 		if not bolt.Enabled then
 			continue
 		end
-		-- Only those where its own take plays, by where the bolt starts
-		local from = bolt.Attachment0
-		if not self:_inArea(from and from.WorldPosition) then
-			continue
-		end
 		for _, part in bolt.Parts do
 			local seen = part.Transparency
 			if seen >= 1 then
@@ -546,7 +529,7 @@ function TeslaVideoFeed:_drawNumbers()
 
 		local stand = self.labels[anchor]
 		local at, perStud = nil, 0
-		if built and built.billboard.Enabled and self:_inArea(anchor.Position) then
+		if built and built.billboard.Enabled then
 			at, perStud = project(self.camera, size, anchor.Position + built.billboard.StudsOffsetWorldSpace)
 		end
 		if not at then
@@ -615,7 +598,9 @@ function TeslaVideoFeed:Destroy()
 		connection:Disconnect()
 	end
 	table.clear(self.connections)
-	viewCamera.remove(self.camera)
+	if viewCamera.get() == self.camera then
+		viewCamera.set(nil)
+	end
 	self.viewport:Destroy()
 	self.glow:Destroy()
 	self.numbers:Destroy()

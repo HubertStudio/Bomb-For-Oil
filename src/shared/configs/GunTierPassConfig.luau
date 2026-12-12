@@ -1,30 +1,33 @@
 --!strict
 
 --[=[
-	The Tier V Pass: the game pass that has to be owned before the upgrade
-	tree sells Gun Tier V (the user, 11-21: "tier 5 guns should be locked
-	unless you have tier five gamepass").
+	The Tier V Pass: the game pass Gun Tier 5 needs (the user, 11-22: "only
+	players that own tier 5 gamepass can access it"). In the lobby, without
+	it, the guns shop's Tier 5 slot shows a padlock and its guns are all under
+	a lock with the pass's price, none of their buttons showing -- a press
+	anywhere on it offers the pass (GunsController, GearPanel) -- and the
+	server neither sells nor equips its guns, nor puts one in the hotbar
+	(GunsService). In the gameplay place it unlocks the upgrade tree's Gun
+	Tier V.
 
-	Without it the perk shows a gold padlock where its price goes and its card
-	says what it needs (treeSkin, perkInfoCard), a press on it offers the pass
-	(GunTierIncrease), and the server refuses it all the same (increaseGunTier).
-	With it, it is bought with bones like any other tier.
-
-	The server looks the pass up as the player joins, and again the moment they
-	buy it, and publishes it on the Player as Attribute (GunTierPassService).
+	The server looks the pass up as the player joins, and again the moment
+	they buy it, and publishes it on the Player as Attribute
+	(GunTierPassService).
 ]=]
 
 return {
 	PassId = 2094011030,
 
-	-- What the tree calls it
+	-- What the shop calls it
 	Name = "Tier V Pass",
 
-	-- The perks it unlocks, by the tree's perk id
-	Perks = {
-		GunTier5 = true,
-	},
+	-- The guns' tier it unlocks, by its key in Guns
+	Tier = "T5",
 
 	-- On the Player, true once the pass is owned
 	Attribute = "GunTier5Pass",
+
+	-- In Studio only: Tier 5 locked for everyone, owners too -- to see the padlock from an account that owns the
+	-- pass. Live servers ignore it.
+	PreviewLocked = false,
 }

@@ -9,19 +9,14 @@
 	size in shares of it worked out from studs, so nothing waits on a constraint to size it; the outlines, which
 	are in pixels, are kept in proportion as it shrinks (_scaleLines).
 
-	Ported from the Lobby (12-04: "look at lobby branch, and bring from there the nametag overhead with your
-	rank"). Two changes for this place: the stand-in glyph comes from its UiAssets (the Lobby's comes from
-	ReplicatedStorage.UI.Art), and setVisible shows and hides a frame inside the gui, not the gui's Enabled --
-	the barracks map turns every character's BillboardGui off by Enabled while it is open (BarracksViewWorld),
-	and our own tag's first-person check would turn it back on every frame.
-
 	  local tag = waveNametag.new(head, name)
 	  tag:setWave(wave)      the emblem and number for `wave` (0 too); nil, not known yet: just the name
 	  tag:setVisible(shown)
 	  tag:destroy()
 ]=]
 
-local UiAssets = shared("UiAssets")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
 local WaveRanksConfig = shared("WaveRanksConfig")
 
 -- The whole tag, in studs, and how far over the middle of the head its middle is: the name's bottom just over
@@ -42,11 +37,17 @@ local TEXT_LINE, ICON_LINE = 0.026, 1.2
 local INK = Color3.fromRGB(14, 8, 4)
 local FONT = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.ExtraBold)
 
--- One of the screens' images (UiAssets), when there is one by that name
+-- The screens' images (ReplicatedStorage.UI.Art), found the first time one is wanted
+local art = nil
 local function setArt(label: ImageLabel, name: string)
-	local asset = UiAssets[name]
-	if type(asset) == "table" and type(asset.Id) == "string" then
-		label.Image = asset.Id
+	if art == nil then
+		local UI = ReplicatedStorage:FindFirstChild("UI")
+		local module = UI and UI:FindFirstChild("Art")
+		local ok, found = pcall(require, module)
+		art = if ok then found else false
+	end
+	if art then
+		pcall(art.swap, label, name)
 	end
 end
 
@@ -91,21 +92,14 @@ function waveNametag.new(head: BasePart, name: string)
 	-- shops")
 	gui.Archivable = false
 
-	-- Everything on it, in one frame the whole gui's size: shown and hidden by setVisible
-	local root = Instance.new("Frame")
-	root.Name = "Tag"
-	root.BackgroundTransparency = 1
-	root.Size = UDim2.fromScale(1, 1)
-	root.Parent = gui
-
-	local self = setmetatable({ gui = gui, root = root, strokes = {}, row = nil }, Tag)
+	local self = setmetatable({ gui = gui, strokes = {}, row = nil }, Tag)
 
 	local label = self:_text("PlayerName", name)
 	label.AnchorPoint = Vector2.new(0.5, 1)
 	label.Position = UDim2.fromScale(0.5, 1)
 	label.Size = UDim2.fromScale(1, NAME_SHARE)
 	label.TextColor3 = Color3.fromRGB(255, 250, 240)
-	label.Parent = root
+	label.Parent = gui
 
 	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
 		self:_scaleLines()
@@ -196,7 +190,7 @@ function Tag:_makeRow()
 	numberTint.Parent = number
 	number.Parent = row
 
-	row.Parent = self.root
+	row.Parent = self.gui
 	self.row = row
 	self.number = number
 	self.emblem, self.outline, self.glyph = emblem, outline, glyph
@@ -235,10 +229,9 @@ function Tag:setWave(wave: number?)
 	self.row.Visible = true
 end
 
--- By its inner frame, so whatever turns the gui itself off (the barracks map) is left to
 function Tag:setVisible(shown: boolean)
-	if self.root.Visible ~= shown then
-		self.root.Visible = shown
+	if self.gui.Enabled ~= shown then
+		self.gui.Enabled = shown
 	end
 end
 

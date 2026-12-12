@@ -2,6 +2,8 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Profiler = shared("Profiler")
+-- (Lobby: viewCamera) the camera to judge by, the Tesla video's while it shows
+local viewCamera = shared("viewCamera")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
@@ -9,9 +11,6 @@ local DamageHighlight = shared("DamageHighlight")
 local StatsIndicator = shared("StatsIndicator")
 local RenderDamage = shared("RenderDamage")
 local BaseRenderer = shared("BaseRenderer")
--- The camera to judge a zombie by: the player's own, or the Tesla Tower
--- video's for its zombies (viewCamera)
-local viewCamera = shared("viewCamera")
 local Spr = shared("Spr")
 local EnemyCombatConfig = shared("EnemyCombatConfig")
 
@@ -380,17 +379,14 @@ local function stepWalkers()
 		lastFarStep = now
 	end
 
-	local camera = workspace.CurrentCamera
-	local ownPos = if camera then camera.CFrame.Position else nil
-	-- A video showing zombies (viewCamera): each judged from the camera nearest it
-	local judged = viewCamera.active()
+	local camera = viewCamera.get() -- (Lobby: viewCamera)
+	local cameraPos = if camera then camera.CFrame.Position else nil
 
 	local nearSq = WALK_NEAR_DISTANCE * WALK_NEAR_DISTANCE
 	local cutoffSq = WALK_LOD_DISTANCE * WALK_LOD_DISTANCE
 
 	for renderer in activeWalkers do
 		local pos = renderer.lastPosition
-		local cameraPos = if judged and pos then viewCamera.position(pos) else ownPos
 
 		if cameraPos and pos then
 			local dx = pos.X - cameraPos.X

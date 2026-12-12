@@ -8,6 +8,16 @@
       },
       "Packages": {
         "$path": "pkg"
+      },
+      "UI": {
+        "$path": "src/ui"
+      }
+    },
+    "StarterGui": {
+      "$className": "StarterGui",
+      "$path": "src/gui",
+      "Hud": {
+        "$path": "src/gui-legacy/Hud.rbxm"
       }
     },
     "ServerScriptService": {
@@ -22,15 +32,28 @@
     },
     "Players": {
       "$properties": {
-        "CharacterAutoLoads": true
+        "CharacterAutoLoads": false
+      }
+    },
+    "ReplicatedFirst": {
+      "$className": "ReplicatedFirst",
+      "$ignoreUnknownInstances": true,
+      "LobbyCover": {
+        "$path": "src/first/LobbyCover.client.luau"
       }
     },
     "StarterPlayer": {
       "$className": "StarterPlayer",
+      "$properties": {
+        "CharacterWalkSpeed": 22
+      },
       "StarterPlayerScripts": {
         "$className": "StarterPlayerScripts",
         "Client": {
           "$path": "src/client"
+        },
+        "Main": {
+          "$path": "src/playerscripts/Main.client.luau"
         }
       },
       "$ignoreUnknownInstances": true

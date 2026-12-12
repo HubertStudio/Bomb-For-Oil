@@ -59,15 +59,7 @@ local REALISM_CONFIG =
 		DiamondPlate  = "Metal";
 		CorrodedMetal = "Metal";
 	};
-
-	---------------------------------------
-	-- No footsteps: every player's walking
-	-- sound kept silent, whatever the floor.
-	-- False brings the material sounds back.
-	---------------------------------------
-
-	MuteFootsteps = true;
-
+	
 	---------------------------------------------
 	-- Multiplier values (in radians) for each
 	-- joint, based on the pitch/yaw look angles

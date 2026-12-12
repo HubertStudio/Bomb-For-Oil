@@ -2,7 +2,6 @@ local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
@@ -22,27 +21,24 @@ local blasterUi = ReplicatedStorage.Assets.Blaster.Ui
 local blasterGuiTemplate = blasterUi.BlasterGui
 local reticleGuiTemplate = blasterUi.ReticleGui
 local hitmarkerSound = blasterUi.Hitmarker
-local audioTarget = SoundService.Audio.Busses.UI.AudioCompressor
+-- (Lobby) the place's audio graph when it has one, else a plain one (audioBus)
+local audioTarget = shared("audioBus")("UI")
 
 local AMMO_TEXT_FORMAT_STRING = `<font transparency="0.5">%s</font>%s`
 
 -- Where the HUD wants the ammo box's bottom right corner, its rim included,
 -- in screen space (AbsolutePosition's): on the player card's top right corner,
 -- a little over it. GameHud sets it on PlayerGui; never on a touch screen.
+-- (Lobby: no GameHud, so nothing sets it, and the box keeps to the screen's
+-- bottom right corner, as it always has here.)
 local AMMO_CORNER = "AmmoBoxCorner"
--- And on a touch screen, where the HUD wants its bottom LEFT corner: on the
--- health and armour bars at the bottom left (the user, 11-23), a little over
--- them. Without it, the box goes to the middle over the hotbar.
-local AMMO_CORNER_TOUCH = "AmmoBoxCornerTouch"
 -- Tries at moving the box by what it was measured to miss by (settle), each
 -- time it is put somewhere: each lands it closer, and within a pixel it stops
 local SETTLE_TRIES = 6
 -- What boxes were last measured to miss by, in their own (scaled) pixels --
 -- the engine's doing, the same for every box this session, so the next gun's
--- box starts out where it should be. Put by its right edge on a computer, and
--- by its left on a touch screen, each misses its own way.
+-- box starts out where it should be
 local trim = Vector2.zero
-local trimLeft = Vector2.zero
 
 -- The whole box drawn at this share of the template's size (its UIScale)
 local AMMO_BOX_SCALE = 0.6
@@ -330,15 +326,12 @@ function GuiController:initialize()
 	)
 
 	-- The HUD's player card in the corner growing or going: the box stands on it
-	-- -- or on a touch screen, its health and armour bars at the bottom left
-	for _, attribute in { AMMO_CORNER, AMMO_CORNER_TOUCH } do
-		table.insert(
-			self.connections,
-			playerGui:GetAttributeChangedSignal(attribute):Connect(function()
-				self:updateAlignment()
-			end)
-		)
-	end
+	table.insert(
+		self.connections,
+		playerGui:GetAttributeChangedSignal(AMMO_CORNER):Connect(function()
+			self:updateAlignment()
+		end)
+	)
 	-- Drawn where it was put, moved or resized: where it really is, checked
 	for _, property in { "AbsolutePosition", "AbsoluteSize" } do
 		table.insert(
@@ -451,14 +444,6 @@ end
 function GuiController:updateAlignment()
 	local lastInputCategory = InputCategorizer.getLastInputCategory()
 	if lastInputCategory == InputCategorizer.InputCategory.Touch then
-		-- At the bottom left, standing on the HUD's health and armour bars there
-		-- (AmmoBoxCornerTouch), checked once drawn (settle)
-		local corner = playerGui:GetAttribute(AMMO_CORNER_TOUCH)
-		if typeof(corner) == "Vector2" then
-			self.settling = 0
-			self:placeBoxLeft(corner)
-			return
-		end
 		-- Align the blaster UI to the center of the screen, since the touch controls cover the bottom right corner
 		self.blasterGui.Blaster.AnchorPoint = Vector2.new(0.5, 1)
 		-- Slight vertical offset to account for the backpack UI
@@ -501,28 +486,6 @@ function GuiController:placeBox(corner: Vector2)
 end
 
 --[=[
-	The box's bottom LEFT corner, rim and all, on `corner` (screen space): on
-	a touch screen, standing on the HUD's health and armour bars. As placeBox,
-	from its screen's bottom left corner, the padding on that side, and its own
-	trim (trimLeft).
-]=]
-function GuiController:placeBoxLeft(corner: Vector2)
-	local gui = self.blasterGui
-	local box = gui.Blaster
-	local scale = math.max(gui.UIScale.Scale, 0.1)
-	local padding = gui:FindFirstChildOfClass("UIPadding")
-	local pad = if padding then Vector2.new(padding.PaddingLeft.Offset, padding.PaddingBottom.Offset) else Vector2.zero
-	local reach = rimReach(box, scale)
-	-- How far in from the screen's left edge, and up from its bottom, the box's
-	-- own bottom left corner goes, in screen pixels
-	local inward = corner.X + reach - gui.AbsolutePosition.X
-	local up = gui.AbsolutePosition.Y + gui.AbsoluteSize.Y - corner.Y + reach
-	local offset = Vector2.new(inward / scale - pad.X, pad.Y - up / scale) + trimLeft
-	box.AnchorPoint = Vector2.new(0, 1)
-	box.Position = UDim2.new(0, math.round(offset.X), 1, math.round(offset.Y))
-end
-
---[=[
 	Where the box really drew, against the HUD's spot for it (AmmoBoxCorner):
 	moved by what it missed by, until within a pixel -- SETTLE_TRIES moves at
 	most each time it is put anywhere. What the engine makes of a UIScale and
@@ -547,29 +510,16 @@ function GuiController:settleNow()
 	if not self.enabled or self.settling >= SETTLE_TRIES then
 		return
 	end
-	local box = self.blasterGui.Blaster
-	local scale = math.max(self.blasterGui.UIScale.Scale, 0.1)
-	local reach = rimReach(box, scale)
 	if InputCategorizer.getLastInputCategory() == InputCategorizer.InputCategory.Touch then
-		-- On a touch screen, by its bottom left corner (placeBoxLeft)
-		local corner = playerGui:GetAttribute(AMMO_CORNER_TOUCH)
-		if typeof(corner) ~= "Vector2" or box.AbsoluteSize.X <= 0 then
-			return
-		end
-		local drawn = box.AbsolutePosition
-		local miss = corner - Vector2.new(drawn.X - reach, drawn.Y + box.AbsoluteSize.Y + reach)
-		if math.abs(miss.X) < 1 and math.abs(miss.Y) < 1 then
-			return
-		end
-		self.settling += 1
-		trimLeft += miss / scale
-		self:placeBoxLeft(corner)
 		return
 	end
 	local corner = playerGui:GetAttribute(AMMO_CORNER)
+	local box = self.blasterGui.Blaster
 	if typeof(corner) ~= "Vector2" or box.AbsoluteSize.X <= 0 then
 		return
 	end
+	local scale = math.max(self.blasterGui.UIScale.Scale, 0.1)
+	local reach = rimReach(box, scale)
 	local miss = corner - (box.AbsolutePosition + box.AbsoluteSize + Vector2.new(reach, reach))
 	if math.abs(miss.X) < 1 and math.abs(miss.Y) < 1 then
 		return

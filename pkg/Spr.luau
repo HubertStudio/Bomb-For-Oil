@@ -40,7 +40,6 @@ local EPS = 1e-5 -- epsilon for stability checks around pathological frequency/d
 local AXIS_MATRIX_EPS = 1e-6 -- epsilon for converting from axis-angle to matrix
 
 local RunService: RunService = game:GetService("RunService")
-local Profiler = shared("Profiler")
 
 local pi = math.pi
 local exp = math.exp
@@ -685,13 +684,13 @@ local function processSprings(springStates: typeof(springStates_other), dt: numb
 	end
 end
 
-RunService.PreSimulation:Connect(Profiler.wrap("Spr springs", function(dt)
+RunService.PreSimulation:Connect(function(dt)
 	processSprings(springStates_other, dt)
-end))
+end)
 
-RunService.PostSimulation:Connect(Profiler.wrap("Spr springs (render)", function(dt)
+RunService.PostSimulation:Connect(function(dt)
 	processSprings(springStates_render, dt)
-end))
+end)
 
 local function assertType(argNum: number, fnName: string, expectedType: string, value: unknown)
 	if not expectedType:find(typeof(value)) then

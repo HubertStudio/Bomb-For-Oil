@@ -73,11 +73,6 @@ return {
 	-- existed before this attribute did behaves exactly as it did.
 	DefaultType = "Generalist",
 
-	-- A Bomber going off hurts the players caught in it this share of its
-	-- Damage -- a quarter, so the Bomberman's 200 is 50 to a player -- and the
-	-- defences and the oil tank all of it, as they are what it is after
-	BomberPlayerDamageShare = 0.25,
-
 	-- Seconds between attacks when a Configuration does not set FireRate. This
 	-- is the cadence every zombie had while it was hardcoded, so an enemy that
 	-- says nothing keeps behaving exactly as it did.

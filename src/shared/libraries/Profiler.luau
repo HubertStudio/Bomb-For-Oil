@@ -20,9 +20,8 @@
 	NPC update -- is measured with wrapInner or addInner instead: listed like
 	any other, but not counted a second time in the total.
 
-	A wrapped function that yields into a later frame -- a WaitForChild that
-	had to wait -- is counted as called but not timed: its MicroProfiler label
-	ended when it yielded, and the time since was mostly waiting.
+	Only code that runs straight through can be wrapped: a wrapped function
+	that yields is charged for the time it spent waiting as well.
 
 	Each frame is also timed whole, from the start of one to the start of the
 	next, so the report can say what was NOT measured: "engine/other" is the
@@ -35,13 +34,13 @@
 	           time, scripts, and the costliest names -- for the FPS panel
 	           (FpsController). The server writes its own to the workspace
 	           once a second, as ServerProfile, for the panel to show too.
-	  report   whenever Profiler.report() is called (F4), and only then:
-	           everything since the last one, frame rate, how many frames
-	           were slow, the engine's own numbers, and the costliest names
-	           -- on average, and in the slow frames alone.
+	  report   whenever Profiler.report() is called (F4), and only then --
+	           nothing is printed on its own: everything since the last one,
+	           frame rate, how many frames were slow, the engine's own
+	           numbers, and the costliest names -- on average, and in the
+	           slow frames alone.
 	  spike    a frame over SpikeMs: counted, and the worst of them listed in
-	           the next report with what ran in each. With PrintSpikes, also
-	           printed as it happens, one line, so the Output has it unasked.
+	           the next report with what ran in each.
 
 	Off (ProfilerConfig.Enabled false), wrap hands the function back as it
 	was, and nothing here runs at all.
@@ -61,7 +60,6 @@ local SPIKE = (ProfilerConfig.SpikeMs or 100) / 1000
 local WARMUP = ProfilerConfig.Warmup or 10
 local TOP_COUNT = ProfilerConfig.TopCount or 12
 local LABELS = ProfilerConfig.MicroProfilerLabels ~= false
-local PRINT_SPIKES = ProfilerConfig.PrintSpikes == true
 
 -- Seconds the live view is taken over. The server's is written to the
 -- workspace, so it is taken over longer.
@@ -116,16 +114,7 @@ end
 -- Measured this frame, leaving out what is inner
 local frameScript = 0
 
--- Frames begun since starting: a wrapped call that ends in another frame
--- than it began in yielded on the way
-local frameNumber = 0
-
-local function finish(record, startedAt: number, startedFrame: number, ...)
-	if frameNumber ~= startedFrame then
-		record.calls += 1
-		return ...
-	end
-
+local function finish(record, startedAt: number, ...)
 	local spent = os.clock() - startedAt
 	if LABELS then
 		debug.profileend()
@@ -153,7 +142,7 @@ local function wrapAs(name: string, fn, inner: boolean)
 			debug.profilebegin(name)
 		end
 		local startedAt = os.clock()
-		return finish(record, startedAt, frameNumber, fn(...))
+		return finish(record, startedAt, fn(...))
 	end
 end
 
@@ -317,20 +306,8 @@ local function onSpike(frameTime: number, script: number, contributors)
 		end
 		table.insert(names, ("%s %s"):format(entry.name, ms(entry.spent)))
 	end
-	-- When, by the wall clock, so it can be matched against the Output's own
-	-- times -- what else was logged as it came
-	local at = DateTime.now()
-	local summary = ("%s ms at %s.%03d (scripts %s): %s"):format(
-		ms(frameTime),
-		at:FormatLocalTime("HH:mm:ss", "en-us"),
-		at.UnixTimestampMillis % 1000,
-		ms(script),
-		if #names > 0 then table.concat(names, ", ") else "nothing measured"
-	)
-
-	if PRINT_SPIKES then
-		print(("[Profiler %s] spike %s"):format(SIDE, summary))
-	end
+	local summary = ("%s ms (scripts %s): %s"):format(
+		ms(frameTime), ms(script), if #names > 0 then table.concat(names, ", ") else "nothing measured")
 
 	-- Kept among the worst for the report
 	local list = window.spikeList
@@ -397,7 +374,6 @@ local function updateLive()
 end
 
 local function rollover()
-	frameNumber += 1
 	local now = os.clock()
 	local frameTime = now - lastFrameAt
 	lastFrameAt = now
@@ -555,7 +531,7 @@ function Profiler.report(reason: string?)
 
 	-- Smooth all the way through: nothing worth the lines
 	if not reason and w.slowFrames == 0 and w.spikes == 0 then
-		-- print(lines[1])
+		print(lines[1])
 		resetWindow(now)
 		return
 	end
@@ -610,11 +586,7 @@ function Profiler.report(reason: string?)
 		table.insert(lines, "  spike " .. spike.summary)
 	end
 
-	-- Printed only when asked for (F4, and the server's when a client asks):
-	-- never on its own, so it does not crowd the Output
-	if reason then
-		print(table.concat(lines, "\n"))
-	end
+	print(table.concat(lines, "\n"))
 	resetWindow(now)
 end
 

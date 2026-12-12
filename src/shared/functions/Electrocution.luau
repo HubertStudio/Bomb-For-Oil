@@ -26,11 +26,10 @@
 
 local RunService = game:GetService("RunService")
 local Profiler = shared("Profiler")
+-- (Lobby: viewCamera) the camera to judge by, the Tesla video's while it shows
+local viewCamera = shared("viewCamera")
 
 local LightningBolt = shared("LightningBolt")
--- The camera to judge a zombie by: the player's own, or the Tesla Tower
--- video's for its zombies (viewCamera)
-local viewCamera = shared("viewCamera")
 
 local Electrocution = {}
 
@@ -357,7 +356,7 @@ end
 ]=]
 function Electrocution.Arcs(anchors, duration: number)
 	local torso = anchors.torso
-	local camera = viewCamera.get(torso.Position)
+	local camera = viewCamera.get() -- (Lobby: viewCamera)
 	if not torso.Parent or not camera or (torso.Position - camera.CFrame.Position).Magnitude > ARC_DISTANCE then
 		return
 	end

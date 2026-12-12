@@ -5,8 +5,8 @@
 	gamepass").
 
 	An owner's base walk speed -- the speed before any Speed upgrade,
-	SpeedConfig.Init -- is doubled: 25 becomes 50. The tree's Speed upgrades
-	still add what they add on top (+4, +9, +14: 54, 59, 64), and the athletic
+	SpeedConfig.Init -- is doubled: 22 becomes 44. The tree's Speed upgrades
+	still add what they add on top (+4, +9, +14: 48, 53, 58), and the athletic
 	class multiplies the lot as it does without the pass.
 
 	Applied on the server wherever a walk speed is set from the Speed perk

@@ -3,7 +3,6 @@
 -- Author: DevCrut
 
 local Import = shared("Import")
-local Profiler = shared("Profiler")
 
 --------------------------------------------------------------------------------
 --// Controller //--
@@ -26,7 +25,7 @@ function CameraCFrameController:OverwriteCameraCFrame(callback: () -> CFrame)
 	}
 	
 	local id = Import.HttpService:GenerateGUID()
-	Import.RunService:BindToRenderStep(id, Enum.RenderPriority.Camera.Value, Profiler.wrap("Camera.Effects", function(dt)
+	Import.RunService:BindToRenderStep(id, Enum.RenderPriority.Camera.Value, function(dt)
 		local cframe, status = callback(struct._initialCall)
 		camera.CFrame = cframe
 
@@ -44,7 +43,7 @@ function CameraCFrameController:OverwriteCameraCFrame(callback: () -> CFrame)
 				end
 			end
 		end
-	end))
+	end)
 
 	function struct:AndThen(...)
 		if struct._stopped == true then

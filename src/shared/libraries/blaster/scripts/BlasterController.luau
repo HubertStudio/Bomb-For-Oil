@@ -17,11 +17,13 @@ local getRayDirections = shared("getRayDirections")
 local drawRayResults = shared("drawRayResults")
 local castRays = shared("castRays")
 local taggedNpcFromRay = shared("taggedNpcFromRay")
-local RecentShots = shared("RecentShots")
 local isThirdPerson = shared("isThirdPerson")
 local zoomCameraTo = shared("zoomCameraTo")
 local NetworkSettings = shared("NetworkSettings")
 local InfiniteAmmoPassConfig = shared("InfiniteAmmoPassConfig")
+-- (Lobby: not the gameplay place's RecentShots -- a tier V gun's kills throw
+-- the zombies, and there are none here. Its Infinite Ammo pass works here too,
+-- the user, 11-22: endlessAmmo and refreshEndless as there.)
 
 -- A target the aim assist may pull onto: not a zombie going down (it keeps its
 -- NPC tag through its death: BaseRenderer marks it)
@@ -69,7 +71,7 @@ local zoomedBack: { distance: number, at: number }? = nil
 	The camera back out to `distance` from the character, through
 	zoomCameraTo: the limits it opens back to are what the game allowed before
 	any closing still under way, never one of those -- an aim tapped again and
-	again, or one let go as a revive starts the next life, would otherwise
+	again, or one let go as a respawn starts the next life, would otherwise
 	leave the limits shut for good.
 ]=]
 local function zoomBackOut(distance: number)
@@ -79,8 +81,6 @@ end
 -- a namespace is created on first use, so nothing has to exist in the place for
 -- these to resolve. The server opens the same namespace by the same name.
 local Net = shared("Net")
-local RenderDamage = shared("RenderDamage")
-local NPCController = shared("NPCController")
 
 local ns = Net.Client("Blaster")
 local shootEvent = ns:Event("Shoot")
@@ -98,21 +98,11 @@ local criticalEvent = ns:Event("Critical")
 -- disconnectAndClear with the RBXScriptConnections either.
 local controllers = {}
 
-criticalEvent:On(function(damage, model, netId)
-	-- A zombie arrives as an id: its model is drawn here, not on the server
-	if not model and netId then
-		local system = NPCController:GetSystem()
-		local entity = system and system.entities and system.entities[netId]
-		model = entity and entity.model
-	end
-
-	-- The number goes on what was hit, the same way an ordinary damage number
-	-- does -- RenderDamage draws the crit variant and suppresses the plain
-	-- number that the health drop would otherwise produce for the same shot
-	task.spawn(RenderDamage, model, damage, true)
-
-	-- And the reticle acknowledges it, for the case where the target dies on the
-	-- shot and its number goes with it
+-- (Lobby: no damage numbers or zombies here -- the gameplay place's
+-- RenderDamage and NPCController -- so only the reticle answers a crit. The
+-- lobby's BlasterService never rolls one; kept so the two places' blasters
+-- stay the same code.)
+criticalEvent:On(function(damage)
 	for controller in controllers do
 		local gui = controller.guiController
 
@@ -136,24 +126,15 @@ end
 local BlasterController = {}
 BlasterController.__index = BlasterController
 
--- Every blaster's controller alive on this client -- not the Tesla gun's,
--- which its own module keeps (TeslaGunController.all) -- for whatever checks
--- them all from outside the tools (BlasterUiController)
-function BlasterController.all(): { any }
-	local list = {}
-	for controller in controllers do
-		table.insert(list, controller)
-	end
-	return list
-end
-
 function BlasterController.new(blaster: Tool)
 	-- The Tesla gun is held like a blaster but does not shoot like one: it
 	-- fires the tesla tower's chain lightning (TeslaGunController). Handed over
 	-- here, so whatever starts blasters starts it the right way, without the
 	-- tool's own script having to know.
+	-- (Lobby: the Tesla gun's chain lightning needs the gameplay place's
+	-- towers and projectiles, so it is only held here, not fired)
 	if blaster:GetAttribute("IsTeslaGun") or blaster.Name == "TeslaGun" then
-		return shared("TeslaGunController").new(blaster)
+		return { destroy = function() end }
 	end
 
 	local aimAssistController = AimAssistController.new()
@@ -239,7 +220,7 @@ end
 local function aimAllowed(): boolean
 	return AIM_FROM_THIRD_PERSON or not isThirdPerson()
 end
--- The Tesla gun aims by the same rule (TeslaGunController)
+-- The Tesla gun aims by the same rule (TeslaGunController, in the gameplay place)
 BlasterController.aimAllowed = aimAllowed
 
 --[=[
@@ -263,10 +244,10 @@ end
 	meanwhile; what the camera was doing before is remembered rather than
 	assumed.
 
-	One hold for every blaster, the Tesla gun's included, as there is one
-	camera: a blaster drawn with the button still down takes over the hold of
-	the one put away for it, whichever of the two hears of it first, rather
-	than putting the camera out and back in.
+	One hold for every blaster, as there is one camera: a blaster drawn with
+	the button still down takes over the hold of the one put away for it,
+	whichever of the two hears of it first, rather than putting the camera
+	out and back in.
 ]=]
 function BlasterController:holdFirstPerson(hold: boolean)
 	local held = firstPersonHold
@@ -424,10 +405,6 @@ function BlasterController:shoot()
 	-- on trust like the hit itself.
 	local headshots = {}
 
-	-- A tier V gun's kill throws the zombie along the bullet's path: each one
-	-- a bullet of this shot went into, told which way it was going (RecentShots)
-	local throws = RecentShots.Throws(self.blaster)
-
 	local didTag = false
 	for index, rayResult in rayResults do
 		if rayResult.taggedHumanoid then
@@ -442,9 +419,6 @@ function BlasterController:shoot()
 			local npcId, npcModel = taggedNpcFromRay(rayResult.instance)
 			if npcId then
 				taggedNpcs[tostring(index)] = npcId
-				if throws then
-					RecentShots.Hit(npcId, rayDirections[index])
-				end
 				if npcModel and isHeadshot(rayResult.instance) then
 					headshots[tostring(index)] = true
 

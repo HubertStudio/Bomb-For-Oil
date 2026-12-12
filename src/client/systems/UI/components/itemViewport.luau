@@ -6,27 +6,45 @@
 	while the mouse is over the card, easing back once it leaves.
 
 	In the card's own ViewportFrame where it has one; otherwise in one laid
-	over the card's Icon, which is blanked under it. Used by the lobby's guns,
-	bombs and totems shops and the skins shop's list of guns, and in both
-	places by the hotbar (HotbarViewportController). The player's own
-	equipped items, by kind: itemViewport.equipped.
+	over the card's Icon, which is blanked under it. Used by the guns, bombs
+	and totems shops and the skins shop's list of guns, and by the hotbar
+	(HotbarViewportController).
 ]=]
 
 local ReplicatedStorage = shared("ReplicatedStorage")
+local ContentProvider = game:GetService("ContentProvider")
 local toolToModel = shared("toolToModel")
 local gunSkin = shared("gunSkin")
--- What the player has equipped, each of it fetched ahead as soon as it is
--- known -- its meshes, textures and skin -- so it is drawn the moment it is
--- shown. Only that: every gun, bomb and totem there is would be most of the
--- download for things never shown here.
-local equippedItems = shared("equippedItems")
+
+-- Everything the shops' cards and podium show, fetched in the background as
+-- the lobby loads -- meshes, textures, surface appearances -- so a shop opens
+-- with every model already drawn rather than popping in as its parts arrive.
+-- Folders of ReplicatedStorage.Assets; one not in the place is skipped.
+local PRELOAD = { "Guns", "Bombs", "Totems", "Skins" }
+
+task.spawn(function()
+	local assets = ReplicatedStorage:WaitForChild("Assets")
+	local folders = {}
+	for _, name in PRELOAD do
+		local folder = assets:FindFirstChild(name)
+		if folder then
+			table.insert(folders, folder)
+		end
+	end
+	-- And every gun skin's palette (gunSkin), which are only StringValues
+	-- there: their textures fetched by id
+	for _, texture in gunSkin.all() do
+		table.insert(folders, texture)
+	end
+	ContentProvider:PreloadAsync(folders)
+end)
 
 -- The gun shown in each card of the list: the viewport camera's field of
 -- view, how much room is left round the gun (1 is a tight fit), and how far
 -- the view is turned off a flat side-on look and tipped down onto it, in
 -- degrees, so the gun reads as a solid thing rather than a silhouette
 local VIEW_FOV = 30
-local VIEW_MARGIN = 1.15
+local VIEW_MARGIN = 1.08
 local VIEW_TURN = 25
 local VIEW_TILT = 12
 -- With the mouse over a card its gun turns round, at HOVER_SPIN degrees a
@@ -85,6 +103,7 @@ local function show(card: GuiObject, asset: Instance?, front: Vector3?)
 	if not viewport then
 		local icon = card:FindFirstChild("Icon", true)
 		if not (icon and icon:IsA("GuiObject")) then
+			model:Destroy()
 			return
 		end
 		viewport = Instance.new("ViewportFrame")
@@ -132,8 +151,26 @@ local function show(card: GuiObject, asset: Instance?, front: Vector3?)
 	end
 	local look = CFrame.fromAxisAngle(Vector3.yAxis, math.rad(VIEW_TURN)) * side.Unit
 	look = (look + Vector3.yAxis * math.tan(math.rad(VIEW_TILT))).Unit
-	local radius = size.Magnitude / 2 * VIEW_MARGIN
-	local distance = radius / math.sin(math.rad(VIEW_FOV) / 2)
+	-- Just far enough off for it to fill the card's picture the whole way round as it turns (hovered): across,
+	-- the furthest its corners reach from its middle as it turns about the vertical; up and down, its height,
+	-- tipped toward the camera. Long guns use the picture's width, tall totems its height.
+	local halfW, halfH = 0, 0
+	for _, x in { -1, 1 } do
+		for _, y in { -1, 1 } do
+			for _, z in { -1, 1 } do
+				local corner = box:VectorToWorldSpace(size / 2 * Vector3.new(x, y, z))
+				halfW = math.max(halfW, Vector2.new(corner.X, corner.Z).Magnitude)
+				halfH = math.max(halfH, math.abs(corner.Y))
+			end
+		end
+	end
+	local tilt = math.rad(VIEW_TILT)
+	local seenH = halfH * math.cos(tilt) + halfW * math.sin(tilt)
+	local frame = viewport.AbsoluteSize
+	local aspect = if frame.Y > 0 then frame.X / frame.Y else 1.4
+	local tanV = math.tan(math.rad(VIEW_FOV) / 2)
+	-- (plus half its reach, for the near end looking bigger than the middle)
+	local distance = math.max(seenH / tanV, halfW / (tanV * aspect)) * VIEW_MARGIN + halfW * 0.5
 
 	local camera = Instance.new("Camera")
 	camera.FieldOfView = VIEW_FOV
@@ -218,9 +255,11 @@ end
 
 local itemViewport = {}
 
--- The gun `gunId`, from its tier's folder in the guns (equippedItems.gunAsset)
+-- The gun `gunId`, from its tier's folder in Assets.Guns
 function itemViewport.gun(card: GuiObject, gunId: string)
-	show(card, equippedItems.gunAsset(gunId))
+	local guns = ReplicatedStorage.Assets:FindFirstChild("Guns")
+	local tier = guns and guns:FindFirstChild(string.sub(gunId, -2))
+	show(card, tier and tier:FindFirstChild(gunId))
 end
 
 --[=[
@@ -230,7 +269,9 @@ end
 	gun really wears is the server's to put on.
 ]=]
 function itemViewport.skinnedGun(gunId: string, skinId: string?): Instance?
-	local gun = equippedItems.gunAsset(gunId)
+	local guns = ReplicatedStorage.Assets:FindFirstChild("Guns")
+	local tier = guns and guns:FindFirstChild(string.sub(gunId, -2))
+	local gun = tier and tier:FindFirstChild(gunId)
 	local texture = gun and skinId and gunSkin.texture(gunId, skinId)
 	if not texture then
 		return gun
@@ -270,8 +311,9 @@ function itemViewport.tool(card: GuiObject, tool: Tool)
 		show(card, bomb)
 		return
 	end
-	-- The Tesla gun too, from the guns' Premium folder
-	local gun = equippedItems.gunAsset(tool.Name)
+	local guns = assets:FindFirstChild("Guns")
+	local tier = guns and guns:FindFirstChild(string.sub(tool.Name, -2))
+	local gun = tier and tier:FindFirstChild(tool.Name)
 	if gun then
 		-- Wearing the skin the server put on this one (gunSkin), as it carries it
 		local skin = tool:GetAttribute("SkinTexture")
@@ -291,26 +333,6 @@ function itemViewport.tool(card: GuiObject, tool: Tool)
 		return
 	end
 	show(card, tool)
-end
-
---[=[
-	The local player's own, as they have it equipped (equippedItems): "Gun"
-	-- of `tier`, 1 to 5 or "T3", else the tier they are at -- in its skin,
-	"TeslaGun", "Bomb" or "Totem". Already fetched, so drawn at once. The
-	card goes back to its icon where there is none.
-]=]
-function itemViewport.equipped(card: GuiObject, kind: string, tier: (number | string)?)
-	local asset, texture = equippedItems.asset(kind, tier)
-	if not asset then
-		itemViewport.clear(card)
-		return
-	end
-	if texture then
-		local skinned = asset:Clone()
-		gunSkin.apply(skinned, texture)
-		asset = skinned
-	end
-	show(card, asset, if kind == "Totem" then TOTEM_FRONT else nil)
 end
 
 -- `card`'s model does one quick whole turn, with a little push in toward it:

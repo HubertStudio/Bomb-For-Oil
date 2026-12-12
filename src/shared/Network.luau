@@ -31,11 +31,26 @@
 local Net = shared("Net")
 
 -- ── Declare your namespaces here ─────────────────────────────────
--- local MyNamespace = Net.Namespace("MyNamespace")
+local Room = Net.Namespace("Room")
+
+export type RoomData = {
+	RoomId: string,
+	state: string,
+	ownerUserId: number?,
+	currentPlayers: number,
+	maxPlayers: number,
+}
 
 -- ── Return the full network definition ───────────────────────────
 return {
-	-- MyNamespace = {
-	--     MyEvent = MyNamespace:Event("MyEvent") :: Net.ServerEvent<string>,
-	-- },
+	Room = {
+		-- Client asks the server to claim/release/confirm a room
+		CreateRoom = Room:Event("CreateRoom") :: Net.ServerEvent<{ RoomId: string }>,
+		LeaveRoom = Room:Event("LeaveRoom") :: Net.ServerEvent<{ RoomId: string }>,
+		ConfirmRoom = Room:Event("ConfirmRoom") :: Net.ServerEvent<{ RoomId: string, maxPlayers: number, difficulty: number? }>,
+		-- The room's owner starts it now (the party panel's START)
+		StartRoom = Room:Event("StartRoom") :: Net.ServerEvent<{ RoomId: string }>,
+		-- Server broadcasts authoritative room state to every client
+		RoomUpdate = Room:Event("RoomUpdate") :: Net.ClientEvent<RoomData>,
+	},
 }

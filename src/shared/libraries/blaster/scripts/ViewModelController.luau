@@ -2,7 +2,6 @@
 local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local SoundService = game:GetService("SoundService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
@@ -18,7 +17,8 @@ local muzzleFlash = shared("muzzleFlash")
 
 local camera = Workspace.CurrentCamera
 local viewModels = ReplicatedStorage.Assets.Blaster.ViewModels
-local audioTarget = SoundService.Audio.Busses.World.AudioCompressor
+-- (Lobby) the place's audio graph when it has one, else a plain one (audioBus)
+local audioTarget = shared("audioBus")("World")
 
 local ViewModelController = {}
 ViewModelController.__index = ViewModelController
@@ -73,7 +73,7 @@ function ViewModelController.new(blaster: Tool)
 	-- on the gun a stud away, as if shooting blanks
 	CollectionService:AddTag(viewModel, Constants.RAY_EXCLUDE_TAG)
 
-	-- The skin the server put on the gun, on its first-person model too:
+	-- (Lobby) The skin the server put on the gun, on its first-person model too:
 	-- the server's say, carried on the gun (SkinTexture, SkinBase -- gunSkin),
 	-- never this client's -- and again whenever the server changes it
 	local function dressViewModel()

@@ -7,12 +7,10 @@ local NetworkSettings = shared("NetworkSettings")
 local SpawnConfig = shared("SpawnConfig")
 local EnemyCombatConfig = shared("EnemyCombatConfig")
 local RecentBlasts = shared("RecentBlasts")
-local RecentShots = shared("RecentShots")
 local Electrocution = shared("Electrocution")
 local DamageHighlight = shared("DamageHighlight")
 local Profiler = shared("Profiler")
--- The camera to judge a zombie by: the player's own, or the Tesla Tower
--- video's for its zombies (viewCamera)
+-- (Lobby: viewCamera) the camera to judge by, the Tesla video's while it shows
 local viewCamera = shared("viewCamera")
 
 -- The debug profiler: what each part of OnMove took this frame, over every
@@ -565,10 +563,6 @@ BaseRenderer.__index = BaseRenderer
 --   DeathStyle   whatever killed it, it dies this one way (OnDespawn): "Tired",
 --                the slump the sun's victims give, or a death of its own that
 --                RenderDestroy knows -- "Colossus", a boss going down
---   DeathFalls   with a death of its own that ends on the ground, a function
---                told as it starts where the body will hit the ground and in
---                how many seconds (RenderDestroy): the boss's thud is timed
---                off it
 --   AlwaysAnimate
 --                shown in full wherever it is: none of the distance savings
 --                -- posed every frame (NPCSystem), the gait never faded or
@@ -577,7 +571,6 @@ BaseRenderer.__index = BaseRenderer
 --                kind on the field, where the saving is nothing.
 BaseRenderer.Unflinching = false
 BaseRenderer.DeathStyle = false
-BaseRenderer.DeathFalls = false
 BaseRenderer.AlwaysAnimate = false
 
 function BaseRenderer.new(model)
@@ -1129,7 +1122,7 @@ function BaseRenderer:_applySpawn(pivot: CFrame): CFrame
 	-- carried along with the pivot, and the limbs left where they are
 	local now = os.clock()
 	local spawnLean = self.spawnLean
-	local camera = viewCamera.get(pivot.Position)
+	local camera = viewCamera.get() -- (Lobby: viewCamera)
 	if spawnLean and camera and not self.AlwaysAnimate then
 		local distance = (pivot.Position - camera.CFrame.Position).Magnitude
 		if now - self.spawnPosedAt < spawnIntervalAt(distance) then
@@ -1421,7 +1414,7 @@ function BaseRenderer:Flinch(source: string?)
 	end
 
 	local primary = self.primary
-	local camera = viewCamera.get(primary and primary.Position)
+	local camera = viewCamera.get() -- (Lobby: viewCamera)
 	if not primary or not camera then
 		return
 	end
@@ -1510,7 +1503,7 @@ function BaseRenderer:Electrocute()
 	end
 
 	local primary = self.primary
-	local camera = viewCamera.get(primary and primary.Position)
+	local camera = viewCamera.get() -- (Lobby: viewCamera)
 	if not primary or not camera or not self:IsValid() then
 		return
 	end
@@ -1593,7 +1586,7 @@ function BaseRenderer:_applyShock(pivot: CFrame): CFrame
 
 	local shockLean = self.shockLean
 	if shockLean and now - self.shockPosedAt < ANIM_FAR_INTERVAL and not self.AlwaysAnimate then
-		local camera = viewCamera.get(pivot.Position)
+		local camera = viewCamera.get() -- (Lobby: viewCamera)
 		if camera and (pivot.Position - camera.CFrame.Position).Magnitude > ANIM_FAR_DISTANCE then
 			return pivot * shockLean
 		end
@@ -1673,7 +1666,7 @@ function BaseRenderer:_applyFlinch(pivot: CFrame, dt: number): CFrame
 
 	-- Far off: only stepped every ANIM_FAR_INTERVAL, with all the time since
 	local pending = (self.flinchPending or 0) + dt
-	local camera = viewCamera.get(pivot.Position)
+	local camera = viewCamera.get() -- (Lobby: viewCamera)
 	local far = not self.AlwaysAnimate
 		and camera ~= nil
 		and (pivot.Position - camera.CFrame.Position).Magnitude > ANIM_FAR_DISTANCE
@@ -2065,9 +2058,9 @@ function BaseRenderer:OnMove(oldPos, newPos, dt, entityData)
 	local hitting = attackTarget ~= nil and attackTarget.Parent ~= nil
 	local attacking = hitting or (entityData ~= nil and entityData.state == "Attack")
 
-	-- A zombie given something of its own to go for -- entityData.chase, a
-	-- part -- goes for that rather than the nearest player: the Tesla Tower
-	-- video's horde goes for its tower (VideoHorde)
+	-- (Lobby: a zombie given something of its own to go for -- entityData.chase,
+	-- a part -- goes for that rather than the nearest player: the Tesla video's
+	-- horde goes for its shooter, TeslaVideo)
 	local chased = (entityData and entityData.chase) or getChasedRoot(from)
 	local chasedDistance = math.huge
 	if chased then
@@ -2353,7 +2346,7 @@ function BaseRenderer:OnDespawn()
 	-- Anything else knocks it down.
 	local death = nil
 	if self.DeathStyle and forward then
-		death = { style = self.DeathStyle, forward = forward, falls = self.DeathFalls or nil }
+		death = { style = self.DeathStyle, forward = forward }
 
 		-- Played from the body as it stands with nothing on it -- upright, over
 		-- the ground it is on -- with the pose it died in, mid-stride or
@@ -2372,41 +2365,22 @@ function BaseRenderer:OnDespawn()
 	elseif self.killed and self.primary then
 		-- Killed by a blast -- a trap, a mortar shell -- blown up: thrown into
 		-- the air away from where it went off, harder the closer it stood.
-		-- Killed by a tier V gun's bullet, blown up the same way, thrown along
-		-- the bullet's path (RecentShots). Killed by any other hit: knocked
-		-- back away from whoever is looking -- the one usually doing the
-		-- shooting, the same way the flinch leans.
-		local position = self.primary.Position
-		local blastAway, blastPower = RecentBlasts.Near(position)
-		local shotAway, shotPower = nil, 0
-		if not blastAway then
-			shotAway, shotPower = RecentShots.Near(if model then tonumber(model.Name) else nil, position)
-		end
-		local camera = viewCamera.get(position)
+		-- Killed by a hit: knocked back away from whoever is looking -- the one
+		-- usually doing the shooting, the same way the flinch leans.
+		local blastAway, blastPower = RecentBlasts.Near(self.primary.Position)
+		local camera = viewCamera.get() -- (Lobby: viewCamera)
 		if blastAway then
 			-- A blast's own throw wins over a shock: it is what killed it
 			death = { style = "Blasted", away = blastAway, power = blastPower, blast = true }
-		elseif shotAway then
-			-- So does a bullet's, kept closer to its line than a blast
-			-- scatters a crowd
-			death = {
-				style = "Blasted",
-				away = shotAway,
-				power = shotPower,
-				spread = RecentShots.SPREAD,
-				blast = true,
-			}
 		elseif camera then
-			local away = position - camera.CFrame.Position
+			local away = self.primary.Position - camera.CFrame.Position
 			away = Vector3.new(away.X, 0, away.Z)
 			if away.Magnitude > 1e-3 then
-				-- Unless a blast that killed it is heard a moment later -- or
-				-- another player's tier V bullet -- held that long before it
-				-- starts, so either can still blow it up. For a shot, the hold
-				-- is a beat of hit-stop on the kill.
+				-- Unless a blast that killed it is heard a moment later -- held
+				-- that long before it starts, so the blast can still blow it
+				-- up. For a shot, the hold is a beat of hit-stop on the kill.
 				death = { style = "Knockback", away = away.Unit, holdUntil = os.clock() + DEATH_BLAST_GRACE }
-				RecentBlasts.Watch(position, death)
-				RecentShots.Watch(position, death)
+				RecentBlasts.Watch(self.primary.Position, death)
 			end
 		end
 

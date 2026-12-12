@@ -3,6 +3,7 @@ local RunService: RunService = game:GetService("RunService")
 type UsersConfig = {
 	schema: any, -- schema object returned by Schema.define({})
 	store: string?, -- ProfileStore key, defaults to "PlayerData"
+	loadGate: ((player: Player) -> boolean)?, -- a player is loaded only once this says they stay (may yield)
 }
 
 type LaunchParams = {

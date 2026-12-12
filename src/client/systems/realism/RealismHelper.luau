@@ -71,13 +71,12 @@ end
 	equipped, straight ahead otherwise -- and on a dead body, whatever is
 	still in its hand.
 
-	Dead, the body lies as the death pose has it (DeathPoseController), and
-	the camera follows it by the head (Roblox's camera does, for a dead
-	humanoid). Still turned with the aim there -- torso, head and arms -- the
-	head moved the camera, the camera moved the aim at the mouse, and the
-	aim turned the head again, flipping from side to side as the view came
-	round beside the body: the view jittered (the user, 11-21: "when i die,
-	there may be a camera jittering").
+	A dead body follows no aim. In the gameplay place it lies in its death
+	pose, the camera following it by the head (Roblox's camera does, for a
+	dead humanoid), and still turned with the aim -- torso, head and arms --
+	the head moved the camera, the camera moved the aim at the mouse, and the
+	aim turned the head again: the view jittered (the user, 11-21: "when i
+	die, there may be a camera jittering"). Kept the same here.
 ]=]
 function RealismHelper:Filter(character: Model?, pitch: any, yaw: any): (number, number)
 	if not self:IsBlasterEquipped(character) or not isAlive(character) then
@@ -296,18 +295,19 @@ function RealismHelper:ClearViewModelsOnRespawn()
 end
 
 --[=[
-	The camera outside a blaster: starts in third person (the user, 11-20:
-	"start as third person instead of first person"), but free to scroll in
-	to first person and back out again. A blaster -- the Tesla gun too, since
-	11-21 -- aims from either view, and holds it in first person only while
-	aimed down the sights (BlasterController:holdFirstPerson), putting back
-	the mode it found -- this one -- as the aim is let go.
+	The camera outside a blaster: starts in third person, but free to scroll
+	in to first person and back out again, as in the gameplay place. A
+	blaster aims at the mouse zoomed out, and down its sights from first
+	person -- or from either view with a touch screen's aim button -- holding
+	the camera in first person only while aimed (BlasterController's
+	AIM_FROM_THIRD_PERSON, holdFirstPerson), putting back the mode it found
+	-- this one -- as the aim is let go.
 
 	Set on the Player, so it holds across respawns. Each new character starts
-	looking from third person again, START_ZOOM back -- Roblox's own first
-	distance, where the joining intro ends too (SpawnIntroController) --
-	through zoomCameraTo, which a gun put away as the last life goes (a
-	revive's) may be zooming at the same moment.
+	looking from third person again, START_ZOOM back, through zoomCameraTo --
+	which a gun put away as the last life goes may be zooming at the same
+	moment; each closing the limits on its own, the later one would open them
+	back to the other's closed ones, and the scroll would zoom no more.
 
 	Whatever held the last life in first person is let go here too. An aim
 	holds LockFirstPerson until the gun's own cleanup lets go, and that
@@ -316,18 +316,18 @@ end
 	as the mode to go back to. No tool of the new character is out yet, so
 	nothing else can be holding it.
 ]=]
+-- Roblox's own starting distance behind the character, in studs
 local START_ZOOM = 12.5
 local ZOOM_SETTLE_TIME = 0.1
 -- How far out the scroll goes when the place itself allows no further than
 -- first person (StarterPlayer's CameraMaxZoomDistance left at the old lock)
-local FIRST_PERSON_LOCK = 0.5
 local THIRD_PERSON_MAX_ZOOM = 25
 
 function RealismHelper:SetupCamera()
 	local player = Players.LocalPlayer
 	player.CameraMode = Enum.CameraMode.Classic
 
-	if player.CameraMaxZoomDistance <= FIRST_PERSON_LOCK then
+	if player.CameraMaxZoomDistance < START_ZOOM then
 		player.CameraMaxZoomDistance = THIRD_PERSON_MAX_ZOOM
 	end
 

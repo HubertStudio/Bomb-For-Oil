@@ -18,8 +18,8 @@ local AnimationClassic = {
 			scaleIncrease = 0.3
 		end
 		
-		-- (Heard by UIButtonBinder: UIHoverSounds)
-		Import.TweenService:Create(ui.Move,
+		SoundController:GetSound("ButtonHover"):Play():DestroyOnFinish()
+		Import.TweenService:Create(ui.Move, 
 			TweenInfo.new(0.3, Enum.EasingStyle.Quint),
 			{Size = UDim2.new(1 + scaleIncrease, 0, 1 + scaleIncrease, 0)}
 		):Play()
@@ -43,7 +43,7 @@ local AnimationClassic = {
 			TweenInfo.new(0.3, Enum.EasingStyle.Quint),
 			{Size = UDim2.new(1 - scaleDecrease, 0, 1 - scaleDecrease, 0)}
 		):Play()
-		SoundController:Play(Utils:PickClickSound(), nil, { gap = 0.03 })
+		SoundController:GetSound(Utils:PickClickSound()):Play():DestroyOnFinish()
 	end,
 	OnMouseButton1Up = function(ui)
 		Import.TweenService:Create(ui.Move, 

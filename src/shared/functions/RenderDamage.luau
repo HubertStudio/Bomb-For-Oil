@@ -1,7 +1,6 @@
 local RunService = game:GetService("RunService")
 local Profiler = shared("Profiler")
--- The camera to judge a zombie by: the player's own, or the Tesla Tower
--- video's for its zombies (viewCamera)
+-- (Lobby: viewCamera) the camera to judge by, the Tesla video's while it shows
 local viewCamera = shared("viewCamera")
 
 -- Damage feedback: a number that floats up off the model and fades out.
@@ -17,8 +16,7 @@ local SPREAD = 1.2 -- horizontal jitter, so simultaneous hits do not overlap
 -- heavy enough to read at a glance over a lit map: FredokaOne (rounder),
 -- Bangers (comic, tighter), Antonio (condensed, fits long numbers),
 -- PermanentMarker (scrawled), GothamBlack (the plainest of these).
--- The lobby's numbers: Builder Sans ExtraBold
-local FONT = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.ExtraBold)
+local FONT = Enum.Font.LuckiestGuy
 
 local TEXT_COLOR = Color3.fromRGB(255, 80, 80)
 local STROKE_COLOR = Color3.fromRGB(0, 0, 0)
@@ -123,7 +121,7 @@ local function acquireNumber()
 	local label = Instance.new("TextLabel")
 	label.Size = UDim2.fromScale(1, 1)
 	label.BackgroundTransparency = 1
-	label.FontFace = FONT
+	label.Font = FONT
 	label.TextScaled = true
 	label.Parent = billboard
 
@@ -221,7 +219,7 @@ local function RenderDamage(model: Model?, damage: number?, critical: boolean?)
 
 	-- Too far off to read: not drawn
 	local pivot = model:GetPivot().Position
-	local camera = viewCamera.get(pivot)
+	local camera = viewCamera.get() -- (Lobby: viewCamera)
 	if camera and (pivot - camera.CFrame.Position).Magnitude > MAX_DISTANCE then
 		return
 	end

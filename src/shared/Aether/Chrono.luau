@@ -57,8 +57,8 @@ if IS_SERVER then
 		local pingRpc = ns:Rpc(PING_RPC)
 
 		pingRpc:OnRequest(function(_player, _t3: number)
-			-- return absolute server time at receive — the client places it at
-			-- the midpoint of its round trip to work out the offset
+			-- return absolute server time at receive — client uses this as t4
+			-- for the true four-timestamp NTP formula
 			return tick()
 		end)
 
@@ -196,19 +196,10 @@ else
 		local pingRpc = ns:Rpc(PING_RPC)
 		local varianceEvt = ns:Event("chronoVariance")
 
-		-- The server's sync event is only a trigger: its send time is not used.
-		-- Pairing it with the ping meant mixing the downlink of one message with
-		-- the uplink of another, and the downlink was read whenever this handler
-		-- happened to run -- seconds late on a client still loading in, which
-		-- skewed the offset by half that delay and failed every shot it fired.
-		local syncing = false
-
-		local function runSync()
-			if syncing then
-				return
-			end
-			syncing = true
-
+		syncEvt:On(function(t1: number)
+			-- t1 = server tick() at send
+			-- t2 = client tick() at receive
+			local t2 = tick()
 			local clockAtT2 = os.clock()
 
 			local bestRTT = math.huge
@@ -218,8 +209,6 @@ else
 
 			-- extracted so both the success and failure paths can trigger it
 			local function finalize()
-				syncing = false
-
 				if #results == 0 then
 					-- every sample timed out — nothing useful to commit
 					return
@@ -258,10 +247,8 @@ else
 
 				_bestRTT = minRTT
 
-				-- update drift correction from the measured offset, not the
-				-- smoothed one: _offset already carries the Heartbeat drift nudge,
-				-- so regressing over it would feed the estimate back into itself
-				updateDriftRate(clockAtT2, bestOffset)
+				-- update drift correction
+				updateDriftRate(clockAtT2, _offset)
 
 				-- report variance back so server can adapt interval
 				varianceEvt:Fire(batchVariance)
@@ -278,12 +265,11 @@ else
 						-- rtt via monotonic clock for accuracy
 						local rtt = os.clock() - clockT3
 
-						-- Cristian's algorithm on this one round trip: the server
-						-- stamped t4server roughly halfway through it, so the
-						-- client's clock at that moment was t3 + rtt / 2.
-						-- offset = client minus server, wrong by at most rtt / 2,
-						-- which is why the lowest-rtt sample is the one kept.
-						local offset = (t3 + rtt / 2) - t4server
+						-- true four-timestamp NTP formula:
+						-- offset = ((t2 - t1) + (t3 - t4server)) / 2
+						-- this cancels asymmetric latency mathematically
+						-- rather than assuming symmetric paths
+						local offset = ((t2 - t1) + (t3 - t4server)) / 2
 
 						table.insert(results, { rtt = rtt, offset = offset })
 
@@ -310,14 +296,7 @@ else
 			for i = 0, SAMPLE_COUNT - 1 do
 				task.delay(i * SAMPLE_INTERVAL, sample)
 			end
-		end
-
-		syncEvt:On(runSync)
-
-		-- Sync straight away rather than waiting on the server's first push,
-		-- which waits on player data that may never load. Until a sync lands,
-		-- now() is this machine's own clock, and every shot is judged by it.
-		task.defer(runSync)
+		end)
 
 		-- use the actual heartbeat dt instead of a hardcoded 1/60.
 		-- The original value assumed exactly 60fps — on higher-framerate clients
@@ -328,10 +307,8 @@ else
 				return
 			end
 			-- nudge offset by drift rate × elapsed time to keep now() accurate
-			-- between syncs as the local OS clock drifts relative to the server.
-			-- _offset is client minus server and _driftRate its rate of change,
-			-- so it is carried forward along that rate.
-			_offset += _driftRate * dt
+			-- between syncs as the local OS clock drifts relative to the server
+			_offset -= _driftRate * dt
 		end)
 	end
 
@@ -339,13 +316,7 @@ else
 		if not _initialized then
 			return tick()
 		end
-		-- _offset is how far this client's clock runs ahead of the server's
-		-- (the NTP formula in the sync above yields client minus server), so
-		-- the server's time is this clock with it taken off. Adding it doubled
-		-- the error instead of cancelling it -- invisible in Studio, where both
-		-- sides share one clock and the offset is ~0, but out by twice the skew
-		-- between machines on a live server.
-		return tick() - _offset
+		return tick() + _offset
 	end
 
 	function Chrono.ready(): boolean

@@ -1,9 +1,8 @@
 --!nonstrict
 
 --[=[
-	The zombies of the tesla tower's video on its sign's card
-	(TeslaTowerVideo; the lobby's Tesla video's, 12-03): the round's own,
-	drawn by their own renderer, with nothing behind them but this.
+	The zombies of the lobby's Tesla video (TeslaVideo): the gameplay place's
+	own, drawn by its own renderer, with nothing behind them but this.
 
 	Each is the rig from Assets.Rigs and the renderer the gameplay place draws
 	that rig with (BaseRenderer and its kind), driven the way NPCSystem drives
@@ -16,15 +15,14 @@
 	and stops to swing at it once it is there.
 
 	Purely a picture, on this client alone: nothing in it collides, no raycast
-	finds it -- the renderer's own ground rays and the guns among them -- and
-	NPCSystem knows nothing of it.
+	finds it -- the renderer's own ground rays and the lobby's guns among them.
 ]=]
 
 local ReplicatedStorage = shared("ReplicatedStorage")
 local viewCamera = shared("viewCamera")
 
--- Where the rigs are: ReplicatedStorage.Rigs (withMob), or Assets.Rigs as
--- the lobby keeps them
+-- Where the rigs are: the lobby keeps them in ReplicatedStorage.Assets.Rigs,
+-- the gameplay place in ReplicatedStorage.Rigs (withMob); either will do
 local RIGS_FOLDER = "Rigs"
 
 local function rigsFolder(): Instance?
@@ -50,14 +48,12 @@ end
 
 --[=[
 	A horde of the rig `rigName` -- each `health` strong and walking `speed`
-	studs a second -- drawn in `parent`. Each stops to swing `reach` studs
-	from the middle of what it goes for (REACH, unless told: the tower is
-	wider than a player).
+	studs a second -- drawn in `parent`.
 ]=]
-function VideoHorde.new(parent: Instance, rigName: string, health: number, speed: number, reach: number?)
+function VideoHorde.new(parent: Instance, rigName: string, health: number, speed: number)
 	local rig = VideoHorde.rigTemplate(rigName)
 	if not rig then
-		warn(("[TeslaVideo] no ReplicatedStorage.%s.%s for the video's zombies"):format(RIGS_FOLDER, rigName))
+		warn(("[TeslaVideo] no ReplicatedStorage.Assets.%s.%s for the video's zombies"):format(RIGS_FOLDER, rigName))
 	end
 	local renderer = shared(rigName)
 
@@ -67,7 +63,6 @@ function VideoHorde.new(parent: Instance, rigName: string, health: number, speed
 		renderer = renderer,
 		health = health,
 		speed = speed,
-		reach = reach or REACH,
 		-- In the order they came, the dead left out
 		living = {},
 		-- Reused every frame for the BulkMoveTo
@@ -160,7 +155,6 @@ function VideoHorde:step(dt: number)
 	local living = self.living
 
 	-- Walking: straight at its target, until in reach
-	local reach = self.reach
 	for _, entity in living do
 		local chase = entity.chase
 		if not (chase and chase.Parent) then
@@ -168,8 +162,8 @@ function VideoHorde:step(dt: number)
 		end
 		local to = Vector3.new(chase.Position.X - entity.position.X, 0, chase.Position.Z - entity.position.Z)
 		local distance = to.Magnitude
-		if distance > reach then
-			local stride = math.min(self.speed * dt, distance - reach)
+		if distance > REACH then
+			local stride = math.min(self.speed * dt, distance - REACH)
 			entity.position += to.Unit * stride
 			if entity.state ~= "Chase" then
 				self:_setState(entity, "Chase")
@@ -196,11 +190,13 @@ function VideoHorde:step(dt: number)
 	end
 
 	-- Posed, and all moved at once, as NPCSystem does -- how near each is
-	-- judged from whatever is showing it (viewCamera: the camera nearest it)
+	-- judged from whatever is showing them (viewCamera)
+	local camera = viewCamera.get()
+	local cameraPos = if camera then camera.CFrame.Position else Vector3.zero
 	local parts, cframes = self.parts, self.cframes
 	local count = 0
 	for _, entity in living do
-		local toCamera = entity.position - (viewCamera.position(entity.position) or Vector3.zero)
+		local toCamera = entity.position - cameraPos
 		entity.cameraDistSq = toCamera:Dot(toCamera)
 
 		local part, cframe = entity.render:OnMove(entity.lastPosedPosition, entity.position, dt, entity)

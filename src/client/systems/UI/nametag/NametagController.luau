@@ -1,17 +1,16 @@
 --!nonstrict
 
 --[=[
-	Everyone's nametag (the user, 11-22, in the lobby; brought here 12-04: "look at lobby branch, and bring from
-	there the nametag overhead with your rank"): their name, and over it their best wave -- one simple icon
+	Everyone's nametag in the lobby (the user, 11-22): their name, and over it their best wave -- one simple icon
 	and the number, in the colour of its rank: bronze, silver, gold, platinum, diamond (WaveRanksConfig,
 	waveNametag). In place of Roblox's own name over the head, which is put away.
 
 	The best wave is the server's word: WaveRanksConfig.Attribute on each Player (NametagService), followed as it
 	changes. Our own tag shows too -- but not in first person, where it would hang in front of the camera.
 
-	The settings' Overhead switch (SettingsController; the user, 12-04: "1 toggle button for overhead (visible on
-	invisible, for start should be visible)") puts every tag away on this screen while it is off, our own with
-	them, and brings them back as it is turned on.
+	The Settings screen's Overhead switch (SettingOverhead on the LocalPlayer; Axel, 2026-12-04: shown by
+	default) puts every tag away on this screen while it is off, our own with them, and brings them back as it
+	is turned on. The same as the gameplay place's NametagController.
 ]=]
 
 local Players = game:GetService("Players")
@@ -22,10 +21,14 @@ local isThirdPerson = shared("isThirdPerson")
 local WaveRanksConfig = shared("WaveRanksConfig")
 local waveNametag = shared("waveNametag")
 
+-- In Studio only: every tag shows this wave, to see a rank from any account (12, 64, 120, 175, 230 show each of
+-- them). Live servers ignore it.
+local PREVIEW_WAVE: number? = nil
+
 -- How long a new character's head and humanoid are waited for
 local PARTS_WAIT = 10
 
--- The settings' Overhead switch, on the LocalPlayer (SettingsController): the tags shown unless it is false
+-- The Settings screen's Overhead switch, on the LocalPlayer: the tags shown unless it is false
 local OVERHEAD_SETTING = "SettingOverhead"
 
 local LocalPlayer = Players.LocalPlayer
@@ -34,6 +37,9 @@ local NametagController = {}
 
 -- The wave `player`'s tag shows, or nil before the server has said
 local function waveOf(player: Player): number?
+	if PREVIEW_WAVE and RunService:IsStudio() then
+		return PREVIEW_WAVE
+	end
 	local wave = player:GetAttribute(WaveRanksConfig.Attribute)
 	return if type(wave) == "number" then wave else nil
 end
@@ -84,8 +90,7 @@ function NametagController:onStart()
 		end
 	end)
 
-	-- Our own: away in first person, back zoomed out -- and away with the rest
-	-- while the setting has them off
+	-- Our own: away in first person, back zoomed out -- and away with the rest while the setting has them off
 	RunService.Heartbeat:Connect(function()
 		if own then
 			own:setVisible(shown and isThirdPerson())

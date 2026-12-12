@@ -80,6 +80,25 @@ function Utils:PickCoinsSound()
 	return sounds[math.random(1, #sounds)]
 end
 
+function Utils:PickPopupSound()
+	local sounds = {
+		"Popup1",
+		"Popup2",
+		"Popup3",
+		"Popup4",
+	}
+	
+	return sounds[math.random(1, #sounds)]
+end
+
+function Utils:PickUnpopupSound()
+	local sounds = {
+		"Unpop1",
+	}
+
+	return sounds[math.random(1, #sounds)]
+end
+
 function Utils:PickClickSound()
 	local sounds = {
 		"ButtonClick1",

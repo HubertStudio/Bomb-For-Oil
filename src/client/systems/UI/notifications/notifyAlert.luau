@@ -8,27 +8,16 @@
 
 	Every one is shown, the same message again included: they stack.
 
-	A chime goes with it (ALERT_SOUND), once however many come together --
-	heard as the message comes up, by InstantSound, fetched ahead
-	(AlertsController). `sound` names another sound to play instead
-	(SoundCatalog: WaveStart, say), or is false for none; `volume` is how
-	much louder (or quieter) than the catalog plays it, 1 by default.
+	A chime goes with it (UIAlert), once however many come together.
+	`sound` is false for none. (Lobby) Any other sound named there plays the
+	chime too: the lobby has no SoundCatalog to find another by.
 ]=]
 
-local InstantSound = shared("InstantSound")
 local NotificationController = shared("NotificationController")
-local SoundController = shared("SoundController")
 
-local ALERT_SOUND = "UIAlert"
-
--- Seconds within which more alerts make no more sound
-local SOUND_GAP = 1
-
-return function(message: string, sound: (string | false)?, volume: number?)
+return function(message: string, sound: (string | false)?)
 	NotificationController:notify(message, nil, "alert")
-	if sound == nil or sound == ALERT_SOUND then
-		InstantSound.play(ALERT_SOUND, { gap = SOUND_GAP, volume = volume })
-	elseif sound then
-		SoundController:Play(sound, nil, { gap = SOUND_GAP, volume = volume })
+	if sound ~= false then
+		NotificationController:playAlertSound()
 	end
 end

@@ -1,7 +1,14 @@
 --!nonstrict
 
+--[=[
+	Everyone else's bombs, as the gameplay place shows them: a bomb another
+	player throws flies and goes off on this screen too, and is out of their
+	hand until they hold the next one. The thrower's own bomb Tool script tells
+	the server about each throw (ReplicateBomb), and the server passes it on
+	here (RunBomb, BombsService).
+]=]
+
 local ReplicatedStorage = shared("ReplicatedStorage")
-local Profiler = shared("Profiler")
 local Players = shared("Players")
 local Net = shared("Net")
 local Trap = shared("Trap")
@@ -32,11 +39,11 @@ end
 local emptyToken = setmetatable({}, { __mode = "k" })
 local emptyWatch = setmetatable({}, { __mode = "k" })
 
--- The animations a bomb is held with, standing or running. The bomb comes
--- back into the thrower's hand the moment one of these starts again on their
--- character -- the same moment their own screen shows it back, since those
--- animations are what replicate from them.
-local HOLD_ANIMATIONS = { "BigBombHandle", "RunBigBomb" }
+-- The animations a bomb is held with, standing or running, big or small. The
+-- bomb comes back into the thrower's hand the moment one of these starts again
+-- on their character -- the same moment their own screen shows it back, since
+-- those animations are what replicate from them.
+local HOLD_ANIMATIONS = { "BigBombHandle", "RunBigBomb", "SmallBombHandle", "RunSmallBomb" }
 
 -- Backstop, past the time the thrower said: the bomb comes back even if the
 -- animation never shows
@@ -127,7 +134,11 @@ end
 function BombsReplicationController:onInit() end
 
 function BombsReplicationController:onStart()
-	runBomb:On(Profiler.wrap("Bombs.Replicated", function(initPos, direction, power, bombName, thrower, emptyFor)
+	-- The blast's textures down before the first bomb goes off, so the first
+	-- explosion does not arrive late
+	Trap.Preload()
+
+	runBomb:On(function(initPos, direction, power, bombName, thrower, emptyFor)
 		local bomb = ReplicatedStorage.Assets.Bombs:FindFirstChild(bombName)
 		if not bomb then
 			return
@@ -175,7 +186,7 @@ function BombsReplicationController:onStart()
 				end
 			end
 		end)
-	end))
+	end)
 end
 
 return BombsReplicationController

@@ -414,13 +414,7 @@ function CharacterRealism:MountMaterialSounds(humanoid)
 		if not running:IsA("Sound") then
 			return
 		end
-
-		-- Muted for good: nothing below is left to bring its volume back up
-		if self.MuteFootsteps then
-			running.Volume = 0
-			return
-		end
-
+		
 		local oldPitch = Instance.new("NumberValue")
 		oldPitch.Name = "OldPitch"
 		oldPitch.Parent = running

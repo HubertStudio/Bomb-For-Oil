@@ -1,9 +1,9 @@
 --!nonstrict
 
 --[=[
-	The tesla tower's arcs, for its video on its sign's card (TeslaTowerVideo;
-	the lobby's, 12-03): its bolt -- the same LightningBolt with the same look
-	as a placed one's (Projectile, LOOKS.TeslaTower.bolt) -- between two points
+	The Tesla gun's arcs, for the lobby's Tesla video (TeslaVideo): the tesla
+	tower's bolt -- the same LightningBolt with the same look as the gameplay
+	place draws it (Projectile, LOOKS.TeslaTower.bolt) -- between two points
 	that are asked again every frame it is up, so it stays on a muzzle and a
 	zombie that are moving.
 

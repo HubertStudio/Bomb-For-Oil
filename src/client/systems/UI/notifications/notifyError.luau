@@ -2,11 +2,12 @@
 
 --[=[
 	Tells the player, on screen and with the error sound, that what they just
-	tried is not allowed -- and why, in a few words: "Not enough money! You
-	need $250." rather than a bare "No".
+	tried is not allowed -- and why, in a few words: "Not enough tickets!"
+	rather than a bare "No".
 
 	Used wherever the client refuses an action itself (it can see the reason:
-	the money, the hands, the tank) or the server says no to one.
+	the tickets, the room) or the server says no to one; the screens' own
+	refusals (Toasts.error) come here too (NotificationController).
 
 	The same message again within REPEAT_AFTER seconds is dropped, so a prompt
 	pressed over and over, or a refusal that arrives twice, shows once.

@@ -1,17 +1,22 @@
 --!nonstrict
 
 --[=[
-	The aiming dot: the Frame tagged "Dot", held in the exact middle of the
-	screen, and hidden while a blaster is equipped -- the blaster has a
-	crosshair of its own. Except in third person with the mouse on a button:
-	the blaster's crosshair follows the mouse there, and gives way to the dot
-	while it is over something to click (ThirdPersonAimController).
+	The aiming dot: the Frame tagged "Dot" -- or, with none in the UI, one made
+	here -- held in the exact middle of the screen, and hidden while a blaster
+	is equipped: the blaster has a crosshair of its own. Except in third person
+	with the mouse on a button: the blaster's crosshair follows the mouse there,
+	and gives way to the dot while it is over something to click
+	(ThirdPersonAimController). The gameplay place's, brought to the lobby.
 
 	In third person the mouse is free, and the dot is its pointer: it follows
-	the mouse, in place of the mouse's own arrow (hidden by MouseController),
-	and what is under it is what is looked at (PromptHighlightController). Not
-	on a touch screen, which has no mouse: in first person the dot stays in the
-	middle there, and in third person there is none (the user, 11-23).
+	the mouse, in place of the mouse's own arrow (hidden by MouseController).
+	Not on a touch screen, which has no mouse: the dot stays in the middle there.
+
+	(Lobby) The pointer in the menus too: while one is up the mouse is free
+	(MouseController), even in first person, and the dot follows it there, the
+	mouse's own arrow never showing. The gameplay place also hides it while a
+	prompt is held or a bomb reloads, where rings of its own take its place; the
+	lobby has no such rings, so the dot stays.
 
 	"Exact" counts the top bar: unless its ScreenGui ignores the inset, a
 	Frame at 50% sits half the top bar's height below the screen's true centre
@@ -29,7 +34,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local UIController = shared("UIController")
 local RealismHelper = shared("RealismHelper")
-local PromptHighlightController = shared("PromptHighlightController")
+local MouseController = shared("MouseController")
 local isThirdPerson = shared("isThirdPerson")
 local isPointerOverButton = shared("isPointerOverButton")
 local stableAim = shared("stableAim")
@@ -55,8 +60,9 @@ function DotController:_place(dot: GuiObject)
 	local camera = workspace.CurrentCamera
 	local steadied = camera and stableAim.screenPoint(camera)
 
+	-- On the mouse wherever it is free: zoomed out, or a menu up
 	local position
-	if isThirdPerson() and UserInputService.MouseEnabled then
+	if (isThirdPerson() or MouseController:IsFree()) and UserInputService.MouseEnabled then
 		local mouse = UserInputService:GetMouseLocation()
 		position = UDim2.fromOffset(math.floor(mouse.X) - inset.X, math.floor(mouse.Y) - inset.Y)
 	elseif steadied then
@@ -70,33 +76,46 @@ function DotController:_place(dot: GuiObject)
 end
 
 -- Hidden with a blaster out -- unless it is zoomed out with the mouse on a
--- button, where the dot is the pointer again -- while a prompt is being held,
--- and while a bomb reloads -- the hold ring or the reload ring takes its place,
--- wherever the dot is. Shown in first person and third alike -- but for a
--- touch screen in third person, which has none at all (the user, 11-23: "we
--- dont need that"): there a finger is held on the thing itself
--- (PromptHighlightController.touchThird).
+-- button, or a menu is up, where the dot is the pointer again. Shown in first
+-- person and third alike.
 function DotController:_refreshVisible(dot: GuiObject)
 	local blaster = RealismHelper:IsBlasterEquipped(LocalPlayer.Character)
-	local visible = not PromptHighlightController.touchThird()
-		and (not blaster or (isThirdPerson() and isPointerOverButton()))
-		and not PromptHighlightController:IsInteracting()
-		and not PromptHighlightController:IsReloading()
+	local visible = not blaster
+		or MouseController:IsFree()
+		or (isThirdPerson() and isPointerOverButton())
 	if dot.Visible ~= visible then
 		dot.Visible = visible
 	end
 end
 
-function DotController:onStart()
-	-- The HUD's own (GameHud): a small cream dot with an ink rim, so it reads
-	-- on sky and sand alike, in a screen of its own that ignores the top bar
-	local dot = shared("GameHud").get().Dot or UIController:GetUI("Dot")
-	if not dot then
-		warn("[Dot] no UI tagged Dot")
-		return
+-- The UI's own dot, or one made here in a screen of its own, over the rest
+local function findOrMakeDot(): GuiObject
+	local dot = UIController:GetUI("Dot")
+	if dot then
+		return dot
 	end
 
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "AimDot"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	-- Over every menu: it is their pointer too
+	gui.DisplayOrder = 1000
+	gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+	local made = Instance.new("Frame")
+	made.Name = "Dot"
+	made.Parent = gui
+	return made
+end
+
+function DotController:onInit() end
+
+function DotController:onStart()
+	local dot = findOrMakeDot()
+
+	-- A small white dot
 	dot.Size = UDim2.fromOffset(DOT_SIZE, DOT_SIZE)
+	dot.BackgroundColor3 = Color3.new(1, 1, 1)
 	dot.BackgroundTransparency = 0
 	dot.BorderSizePixel = 0
 
@@ -108,10 +127,10 @@ function DotController:onStart()
 	self:_refreshVisible(dot)
 
 	-- Every frame: the mouse moving it in third person, zooming in and out,
-	-- the top bar changing size, equipping, putting away, a hold starting or
-	-- ending, and the view being kicked about all change it. Once the camera
-	-- is where it will be drawn from this frame -- after FpsCamera (1000) --
-	-- so the dot never trails a kick by a frame.
+	-- the top bar changing size, equipping, putting away, a menu opening and
+	-- the view being kicked about all change it. Once the camera is where it
+	-- will be drawn from this frame -- after FpsCamera (1000) -- so the dot
+	-- never trails a kick by a frame.
 	RunService:BindToRenderStep(DOT_BIND, DOT_PRIORITY, Profiler.wrap("UI.Dot", function()
 		self:_place(dot)
 		self:_refreshVisible(dot)

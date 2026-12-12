@@ -7,6 +7,12 @@
 
 	Access with `shared("Data")` on the server.
 
+	Config (Aether.Launch's Data):
+	  schema, store, strict
+	  loadGate(player) -> bool  — optional: a player is loaded only once it says
+	                              they stay (it may yield); one it turns away
+	                              never has a session started here at all
+
 	Module API:
 	  Data:get(userId)       — wrapped user, or nil if not loaded
 	  Data:getAll()          — array of loaded wrapped users
@@ -623,7 +629,10 @@ end
 
 -- ── setup (called by Aether.Launch) ──────────────────────────────
 
-function Data._setup(config: { schema: any, store: string?, strict: boolean? }, net: any)
+function Data._setup(
+	config: { schema: any, store: string?, strict: boolean?, loadGate: ((player: Player) -> boolean)? },
+	net: any
+)
 	local ProfileStore = require(ReplicatedStorage:WaitForChild("Packages"):WaitForChild("ProfileStore"))
 
 	local ns = net.Server(NAMESPACE)
@@ -663,6 +672,14 @@ function Data._setup(config: { schema: any, store: string?, strict: boolean? }, 
 			return
 		end
 		_loading[player] = true
+
+		-- Held back while the place decides whether the player stays at all
+		-- (config.loadGate): one sent straight on to another place is never
+		-- loaded here, so their save is left unlocked for the place they go to
+		if config.loadGate and not config.loadGate(player) then
+			_loading[player] = nil
+			return
+		end
 
 		local profile = store:StartSessionAsync("Player_" .. player.UserId, {
 			Cancel = function()

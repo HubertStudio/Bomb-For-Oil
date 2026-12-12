@@ -8,18 +8,33 @@ local shotDebug = shared("shotDebug")
 local validateReload = shared("validateReload")
 local getRayDirections = shared("getRayDirections")
 local castRays = shared("castRays")
-local NPCService = shared("NPCService")
-local BulletPowerConfig = shared("BulletPowerConfig")
-local CryticalChanceConfig = shared("CryticalChanceConfig")
-local ClassService = shared("ClassService")
-local TotemsService = shared("TotemsService")
 local InfiniteAmmoPassService = shared("InfiniteAmmoPassService")
-local DoubleDamagePassService = shared("DoubleDamagePassService")
+
+--[=[
+	(Lobby) The gameplay place's BlasterService, with what only exists there
+	taken out: the BulletPower perk, the sniper class's multiplier, critical
+	hits and the totems' bonus to them, and zombie hits (NPCService). A shot
+	here does the blaster's own Damage, to the only thing it can hurt -- a
+	humanoid that is not a player's (canPlayerDamageHumanoid) -- and is shown
+	to everyone else as there. The Infinite Ammo pass works here as there (the
+	user, 11-22): an owner's shots take no ammo.
+]=]
 
 -- One generator for the whole service. A fresh Random per shot seeded from the
 -- clock would correlate across players firing in the same frame.
 local Randomize = Random.new()
 
+--[=[
+	The damage this player's shots do, after their BulletPower perk.
+
+	The perk is a percentage on the weapon's own damage rather than a flat
+	number, so it scales with whatever is being held: worth more on a strong
+	weapon, and a new weapon needs no re-balancing against it.
+
+	Applied here, where the shot's damage is read, so everything downstream --
+	the damage dealt, the Tagged and Eliminated events, whatever reads them --
+	sees one number and agrees about it.
+]=]
 --[=[
 	`damage` nudged by up to DAMAGE_VARIANCE of itself either way, so hits are
 	not all the same number. Rolled per hit, so the targets of one shot -- or of
@@ -33,45 +48,14 @@ local function withVariance(damage: number): number
 	return damage * (1 + Randomize:NextNumber(-variance, variance))
 end
 
--- The BulletPower perk's boost, as a share of the base damage. A percentage
--- on the gun's damage rather than a flat number, so it scales with whatever
--- is being held: worth more on a strong gun, and a new gun needs no
--- re-balancing against it.
-local function bulletPowerShare(player: Player): number
-	local bonus = player:GetAttribute("BulletPower")
-	if type(bonus) ~= "number" then
-		bonus = BulletPowerConfig.Init
-	end
-	return bonus / 100
+-- (Lobby: no BulletPower perk) the blaster's own damage
+local function withBulletPower(_player: Player, damage: number?): number
+	return if type(damage) == "number" then damage else 0
 end
 
--- The sniper class's boost, as a share of the base damage: its multiplier,
--- less the 1 it multiplies
-local function classShare(player: Player): number
-	return ClassService:GetMultiplier(player, "BulletDamage") - 1
-end
-
---[=[
-	The damage this player's shot does, before a crit: the gun's own damage,
-	and on it every boost added together -- the BulletPower perk's share and
-	the class's -- rather than each multiplying the last. A crit and a
-	headshot then multiply the shot, as kinds of hit rather than boosts. A
-	gun's skin is only its look: it adds no damage (the user, 11-20).
-
-	The 2x Bullet Damage pass doubles the whole of it, boosts and all, not
-	just the gun's own damage: an owner hits for twice what they would without
-	it (DoubleDamagePassService).
-
-	Worked out here, where the shot's damage is read, so everything downstream
-	-- the damage dealt, the Tagged and Eliminated events, whatever reads them
-	-- sees one number and agrees about it.
-]=]
-local function shotDamage(player: Player, blaster: Instance): number
-	local base = blaster:GetAttribute(Constants.DAMAGE_ATTRIBUTE)
-	if type(base) ~= "number" then
-		return 0
-	end
-	return base * (1 + bulletPowerShare(player) + classShare(player)) * DoubleDamagePassService:Multiplier(player)
+-- (Lobby: no classes)
+local function withClass(_player: Player, damage: number): number
+	return damage
 end
 
 --[=[
@@ -86,26 +70,9 @@ end
 
 	@return the damage, and whether it crit
 ]=]
-local function withCritical(player: Player, damage: number): (number, boolean)
-	local multiplier = player:GetAttribute("CryticalChance")
-
-	if type(multiplier) ~= "number" then
-		multiplier = CryticalChanceConfig.Init
-	end
-
-	-- A multiplier of one is a crit worth nothing; skip the roll entirely
-	if multiplier <= 1 then
-		return damage, false
-	end
-
-	-- Placed totems add percent points to how often a shot crits
-	local chance = CryticalChanceConfig.Chance + TotemsService:GetBonus("CriticalChance")
-
-	if Randomize:NextNumber() * 100 >= chance then
-		return damage, false
-	end
-
-	return damage * multiplier, true
+local function withCritical(_player: Player, damage: number): (number, boolean)
+	-- (Lobby: no critical hits)
+	return damage, false
 end
 
 -- Net rather than a Remotes folder: the framework owns the wire, and a namespace
@@ -189,7 +156,10 @@ local function onShootEvent(
 	local raysPerShot = blaster:GetAttribute(Constants.RAYS_PER_SHOT_ATTRIBUTE)
 	local range = blaster:GetAttribute(Constants.RANGE_ATTRIBUTE)
 	local rayRadius = blaster:GetAttribute(Constants.RAY_RADIUS_ATTRIBUTE)
-	local damage, critical = withCritical(player, shotDamage(player, blaster))
+	local damage, critical = withCritical(
+		player,
+		withClass(player, withBulletPower(player, blaster:GetAttribute(Constants.DAMAGE_ATTRIBUTE)))
+	)
 	if damage <= 0 then
 		shotDebug(
 			player,
@@ -310,10 +280,8 @@ local function onShootEvent(
 	-- NPCService starts with an empty table here and swaps in the real system on
 	-- start, so a truthiness check alone would pass and then throw on the first
 	-- call. Ask for the method that is about to be used instead.
-	local npcSystem = NPCService:GetSystem()
-	if next(taggedNpcs) ~= nil and not (npcSystem and npcSystem.RegisterDamage) then
-		shotDebug(player, "zombie hits dropped: NPC system not started on the server")
-	end
+	-- (Lobby: there are no zombies, so none of these can be real)
+	local npcSystem = nil
 	if npcSystem and npcSystem.RegisterDamage then
 		local hits = 0
 

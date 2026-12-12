@@ -30,7 +30,7 @@ function Guards.rateLimit(opts: { hz: number?, burst: number?, kickAfter: number
 	local kickAfter = opts.kickAfter or 300
 
 	-- token bucket per player, keyed by UserId
-	local buckets: { [number]: { tokens: number, last: number, violations: number, lastWarned: number? } } = {}
+	local buckets: { [number]: { tokens: number, last: number, violations: number } } = {}
 
 	-- Free a player's bucket when they leave so the table can't grow unbounded.
 	Players.PlayerRemoving:Connect(function(player)
@@ -72,19 +72,6 @@ function Guards.rateLimit(opts: { hz: number?, burst: number?, kickAfter: number
 				buckets[userId] = nil
 				player:Kick("[Aether] Too many requests — please rejoin.")
 				return
-			end
-
-			-- Said once per player every few seconds: a dropped event is otherwise
-			-- invisible, and looks like the feature behind it being broken
-			if now - (bucket.lastWarned or -math.huge) >= 5 then
-				bucket.lastWarned = now
-				warn(("[Aether.Guards] rate limited %s at %d Hz: dropped %s %s/%s"):format(
-					player.Name,
-					hz,
-					tostring(ctx.kind),
-					tostring(ctx.namespace),
-					tostring(ctx.name)
-				))
 			end
 
 			if ctx.kind == "function" then

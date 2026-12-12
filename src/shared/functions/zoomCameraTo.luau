@@ -18,6 +18,9 @@
 	person: it was put away as the revive's new life started. Here, the limits
 	the game allows are remembered from the first closing until the latest
 	one opens them again.
+
+	(Lobby: the gameplay place's own. The closings here are each life's start
+	in third person (RealismHelper) and an aim let go (BlasterController).)
 ]=]
 
 local Players = game:GetService("Players")

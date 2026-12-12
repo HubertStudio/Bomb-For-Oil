@@ -12,8 +12,7 @@
 	links -- { from, to, tier }, a `from` of 0 being the gun -- and the damage
 	each zombie struck takes, by id.
 
-	The tesla tower's fork is the same (Turret). Only a copy, for the tower's
-	video on its sign's card (TeslaTowerVideo; the lobby's, 12-03): the real
+	Only a copy, for the lobby's Tesla video (TeslaVideo): the gun's real
 	strikes are the server's.
 ]=]
 

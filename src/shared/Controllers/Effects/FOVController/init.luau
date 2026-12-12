@@ -14,10 +14,6 @@ local FOVController = {
 	-- CameraFovController every frame (60 looking from the head, 70 zoomed
 	-- out), and 70 until it has
 	Base = 70,
-	-- The effects running now. Made here rather than only in Init, which not
-	-- every place calls (the gameplay place's first user is the blaster's
-	-- zoom aiming down the sights), so the first effect never finds it missing
-	_handlers = {},
 }
 
 -- What every effect running now multiplies the field of view by, together

@@ -1,118 +1,82 @@
-local Users = shared("Data")
-local Observers = shared("Observers")
-local TotemConfig = shared("TotemConfig")
+--!nonstrict
+local Net = shared("Net")
+local Totems = shared("Totems")
+local onPassOwned = shared("onPassOwned")
 
--- The tag BarracksService puts on everything standing on the grid. A totem is
--- placed through the same path, so its part carries it too.
-local PLACED_TAG = "PlacedDefence"
+local ns = Net.Server("Totems")
+local buyTotemRpc = ns:Rpc("BuyTotem")
+local equipTotemRpc = ns:Rpc("EquipTotem")
 
--- Every buff a totem can give, published on workspace as Totem<Name> so any
--- client UI can read the server-wide total
-local BUFFS = { "Dollars", "Bones", "Petrol", "CriticalChance", "Defences" }
-
-local TotemsService = {
-	-- [placed part] = the totem's buffs, only while it stands on the ground
-	_placed = {},
-}
+local TotemsService = {}
 
 --[=[
-	The total percent every placed totem adds to `buff`, for everyone. Totems
-	stack: two +2% Dollars totems are 4.
+	The premium totems (IsPremium on their Tool), as the premium bombs and guns
+	are (BombsService, GunsService): each sold for Robux by a game pass of its
+	own (its Id attribute, the catalog's PassId), never for tickets -- BuyTotem
+	turns them down, having no price. Owning the pass -- bought just now from
+	the shop, or found owned as the player joins -- puts the totem in their
+	OwnedTotems, as buying one with tickets does, so it is equipped the same
+	way here and handed out by EquippedTotem in the gameplay place. Asked again
+	on every join (onPassOwned), so a pass bought anywhere else still counts.
+
+	Registered in onInit, before any player's data is ready: the Store looks at
+	the passes it knows of as each player's data comes in.
 ]=]
-function TotemsService:GetBonus(buff: string): number
-	local total = 0
-
-	for _, buffs in self._placed do
-		total += buffs[buff] or 0
-	end
-
-	return total
-end
-
---[=[
-	`amount` with the placed totems' percent for `buff` added on top.
-]=]
-function TotemsService:Apply(buff: string, amount: number): number
-	return amount * (1 + self:GetBonus(buff) / 100)
-end
-
-function TotemsService:_publish()
-	for _, buff in BUFFS do
-		local bonus = self:GetBonus(buff)
-		workspace:SetAttribute("Totem" .. buff, if bonus > 0 then bonus else nil)
+local function sellPremiumTotems()
+	for totemId, totem in Totems do
+		if totem.Premium and totem.PassId then
+			onPassOwned(totem.PassId, function(user)
+				local owned = user:get("OwnedTotems")
+				if type(owned) == "table" and not table.find(owned, totemId) then
+					user:push("OwnedTotems", totemId)
+				end
+			end)
+		end
 	end
 end
 
 function TotemsService:onInit()
-
+	sellPremiumTotems()
 end
 
 function TotemsService:onStart()
-	-- Globally buffing only while on the ground: a placed totem counts from the
-	-- moment its part exists until the part is gone
-	Observers.observeTag(PLACED_TAG, function(part)
-		local buffs = TotemConfig[part:GetAttribute("Defence")]
-		if not buffs then
-			return function() end
+	buyTotemRpc:OnRequest(function(player, totemId)
+		local user = player
+		if not user then return false end
+
+		local owned = user:get("OwnedTotems")
+		if table.find(owned, totemId) then
+			return false
 		end
 
-		self._placed[part] = buffs
-		self:_publish()
+		-- Not in Assets.Totems, or no price attribute on its Tool: not for sale. A premium totem has none either:
+		-- only its game pass sells it (sellPremiumTotems)
+		local totemData = Totems[totemId]
+		if not totemData or not totemData.Price then return false end
 
-		return function()
-			self._placed[part] = nil
-			self:_publish()
-		end
+		local tickets = user:get("Tickets")
+		if tickets < totemData.Price then return false end
+
+		user:take("Tickets", totemData.Price)
+		user:push("OwnedTotems", totemId)
+		return true
 	end)
 
-	Users:onReady(function(player)
-		local rawPlayer = player:getInstance()
+	equipTotemRpc:OnRequest(function(player, totemId)
+		-- player is the Aether wrapped user (Net resolves it via _userResolver)
+		local user = player
+		if not user then return false end
 
-		local function giveEquippedTotem()
-			local totemId = player:get("EquippedTotem")
-			local character = rawPlayer.Character
-			if not character then return end
-
-			for _, tool in character:GetChildren() do
-				if tool:IsA("Tool") and tool:GetAttribute("IsTotem") then
-					tool:Destroy()
-				end
-			end
-			for _, tool in rawPlayer.Backpack:GetChildren() do
-				if tool:IsA("Tool") and tool:GetAttribute("IsTotem") then
-					tool:Destroy()
-				end
-			end
-
-			-- None equipped: a new player has no totem until they buy one in the lobby (Schema)
-			if type(totemId) ~= "string" or totemId == "" then
-				return
-			end
-
-			local totems = game.ReplicatedStorage.Assets:FindFirstChild("Totems")
-			if not totems then
-				warn("[Totems] no ReplicatedStorage.Assets.Totems folder")
-				return
-			end
-
-			local totemModel = totems:FindFirstChild(totemId)
-			if totemModel then
-				local clone = totemModel:Clone()
-				-- Marked here rather than trusted to be set on the asset, so the
-				-- cleanup above always finds it
-				clone:SetAttribute("IsTotem", true)
-				clone.Parent = rawPlayer.Backpack
-			else
-				warn("[Totems] no totem tool named", totemId, "in Assets.Totems")
-			end
+		local owned = user:get("OwnedTotems")
+		if not table.find(owned, totemId) then
+			return false
 		end
 
-		giveEquippedTotem()
-		rawPlayer.CharacterAdded:Connect(function()
-			task.wait()
-			giveEquippedTotem()
-		end)
+		user:set("EquippedTotem", totemId)
+
+		return true
 	end)
+
 end
 
 return TotemsService

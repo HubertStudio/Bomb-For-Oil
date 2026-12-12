@@ -3,7 +3,6 @@ local drawRayResults = shared("drawRayResults")
 local castRays = shared("castRays")
 local playRandomSoundFromSource = shared("playRandomSoundFromSource")
 local muzzleFlash = shared("muzzleFlash")
-local RecentShots = shared("RecentShots")
 
 -- Same namespace BlasterController opens -- Net caches namespaces by name, so
 -- this is the same channel rather than a second one
@@ -13,15 +12,6 @@ local ns = Net.Client("Blaster")
 local replicateShotEvent = ns:Event("ReplicateShot")
 
 local function onReplicateShotEvent(blaster: Tool, position: Vector3, rayResults: { castRays.RayResult })
-	-- A tier V gun's bullets throw the zombies they kill along their path
-	-- (RecentShots): each one's line, from the shooter's eye -- where the
-	-- server cast it from, not the muzzle drawn below -- to where it stopped
-	if RecentShots.Throws(blaster) then
-		for _, rayResult in rayResults do
-			RecentShots.Ray(position, rayResult.position)
-		end
-	end
-
 	-- Make sure that the blaster is currently streamed in
 	if blaster and blaster:IsDescendantOf(game) then
 		local handle = blaster.Handle
